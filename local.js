@@ -46,7 +46,11 @@ const downloads = {
 };
 window.claude = { use: async n => n === 'db' ? (await opened, db) : n === 'downloads' ? downloads : null };
 navigator.storage?.persist?.();
-navigator.serviceWorker?.register('sw.js');
+// A new version loads by itself, but never while a form is open.
+const sw = navigator.serviceWorker, had = sw?.controller; let fresh = false;
+const renew = () => { if (fresh && !document.querySelector('dialog[open]')) location.reload(); };
+sw?.register('sw.js').then(r => addEventListener('visibilitychange', () => { if (!document.hidden) { renew(); r.update().catch(() => {}); } }));
+sw?.addEventListener('controllerchange', () => { if (had) { fresh = true; renew(); } });
 
 // Until it is installed, the first thing on the page says how to install it.
 const installed = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
@@ -55,7 +59,7 @@ if (!installed) {
   box.className = 'card'; box.id = 'install';
   box.innerHTML = '<h3>Put this app on your phone</h3>' + (ios ? '<ol><li>Open this page in Safari.</li><li>Tap the Share button, the square with an arrow going up.</li><li>Tap Add to Home Screen, then Add.</li></ol>'
     : '<p id="how">Open the browser menu (three dots), then tap Install app or Add to Home screen.</p><button id="doinstall" class="go wide" hidden>Install app</button>') + '<p class="soft">Install it first, then open it from your home screen and add your work there.</p>';
-  document.querySelector('main').prepend(box);
+  document.querySelector('#t-shifts').prepend(box);
   let ask;
   addEventListener('beforeinstallprompt', e => { e.preventDefault(); ask = e; if (!ios) { box.querySelector('#how').hidden = true; box.querySelector('#doinstall').hidden = false; } });
   box.addEventListener('click', async e => { if (e.target.id !== 'doinstall' || !ask) return; ask.prompt(); await ask.userChoice; ask = null; box.querySelector('#doinstall').hidden = true; box.querySelector('#how').hidden = false; });

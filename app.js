@@ -4,6 +4,8 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const D = { companies: [], templates: [], shifts: [], invoices: [], me: {} };
 const dlg = $('#dlg'), cellDlg = $('#cell'), addDlg = $('#add');
+// Focus the screen itself, not its back button, so no ring is drawn around the button.
+for (const d of [dlg, cellDlg, addDlg]) { const show = d.showModal; d.showModal = () => { show.call(d); d.focus({ preventScroll: true }); }; }
 let db, downloads, ready = false, view = null, draft = null, out = null, saving = false, seg = 'wait', used = false, ret = null, clean = '', forCo = null;
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const by = (k, id) => D[k].find(x => x.id === id);
