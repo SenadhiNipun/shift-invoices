@@ -182,10 +182,11 @@ const VIEWS = {
   feedback() {
     const info = window.phoneInfo?.() || '';
     return { title: 'Send feedback', go: 'Send', form: `<p>What went wrong, or what was hard? Every note helps.</p><b class="q">What is it about?</b>${['Something is broken', 'Something is hard to understand', 'I have an idea'].map((t, i) => `<label class="check"><input type="radio" name="kind" id="f-${i}" value="${t}" ${i ? '' : 'checked'}><span class="grow">${t}</span></label>`).join('')}
-      <label>Tell us what happened<textarea id="f-text" name="text" rows="6" required></textarea></label><p>Tap Send, then choose WhatsApp or Messages and pick the person who gave you this app.</p><p class="soft">Your note also says: ${esc(info)}. Nothing from your shifts, invoices or bank details is added.</p>`,
+      <label>Tell us what happened<textarea id="f-text" name="text" rows="6" required></textarea></label><p>${window.support ? 'Tap Send to put this in an email to us.' : 'Tap Send, then choose WhatsApp or Messages and pick the person who gave you this app.'}</p><p class="soft">Your note also says: ${esc(info)}. Nothing from your shifts, invoices or bank details is added.</p>`,
       submit: async f => {
         const v = data(f); if (!v.text.trim()) throw new Error('Write a few words first.');
         const text = `Shift invoices feedback\n${v.kind}\n\n${v.text.trim()}\n\n${info}`, done = () => { if (view?.name === 'feedback') { closeAll(); toast('Thank you.'); } };
+        if (window.support) { location.href = `mailto:${support}?subject=${encodeURIComponent('Shift invoices feedback')}&body=${encodeURIComponent(text)}`; return () => {}; }
         if (navigator.share) {
           // Closing the share sheet keeps the note, so nothing typed is lost.
           const sent = navigator.share({ text }).then(() => 'sent', e => e.name === 'AbortError' ? 'kept' : 'failed');
@@ -260,6 +261,7 @@ function tryLeave() {
 dlg.addEventListener('cancel', e => { e.preventDefault(); tryLeave(); });
 const bar = t => `<div class="bar"><button type="button" data-a="close" aria-label="Back">${ICON.back}</button><h3>${esc(t)}</h3></div>`;
 function open(name, id) {
+  if (name === 'make' && window.account && !account.ok()) return account.ask(id);
   if (view?.name === 'co' && name !== 'co' && dlg.open) ret = view.id;
   view = { name, id }; draft = null; clean = '';
   if (name === 'co') { ret = null; dlg.scrollTop = 0; return coPage(id); }
@@ -490,6 +492,8 @@ const ACT = {
     catch (e) { if (e.code !== 'declined') toast(e.code === 'host_unavailable' ? 'This app cannot save files. Open the page in your browser instead.' : 'The file was not saved. Try again.'); }
   },
 };
+// Only the paid version has accounts.
+window.account?.start({ VIEWS, ACT, open, closeAll, toast, inp, esc });
 document.addEventListener('click', async e => {
   const b = e.target.closest('[data-a]');
   if (!b) {
@@ -560,7 +564,7 @@ async function start(kept) {
     if (k === 'settings') { D.me = l.find(x => x.id === 'me') || {}; } else D[k] = k === 'companies' ? l.sort((a, b) => a.name.localeCompare(b.name)) : l;
     if (!q.metadata.fromCache) got.add(k);
     if (!ready && got.size === cols.length) {
-      clearTimeout(slow); $('#load').hidden = true; ready = true; seg = kept.seg || seg; ret = kept.ret || null; render(); tab(); back(kept.main); calc(); marks('m'); if (kept.add) addDlg.showModal();
+      clearTimeout(slow); $('#load').hidden = true; ready = true; seg = kept.seg || seg; ret = kept.ret || null; render(); tab(); back(kept.main); calc(); marks('m'); if (kept.add) addDlg.showModal(); window.account?.ready();
       if (kept.view?.name === 'template') editTemplate((view = kept.view).id, kept.tpl).catch(oops);
       else if (kept.view) { open(kept.view.name, kept.view.id); if (!/^(view|co|sample|restore)$/.test(kept.view.name)) { back(kept.dlg); marks('e'); if (view.cid) makeSum(); } }
     } else render();
