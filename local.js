@@ -46,6 +46,14 @@ const downloads = {
 };
 window.claude = { use: async n => n === 'db' ? (await opened, db) : n === 'downloads' ? downloads : null };
 navigator.storage?.persist?.();
+// Feedback says which phone and which version of the app, and nothing else.
+let version = 'new';
+globalThis.caches?.keys().then(l => { version = l.filter(k => k.startsWith('shift-invoices-')).pop()?.slice(15) || version; }).catch(() => {});
+window.phoneInfo = () => {
+  const u = navigator.userAgent, os = /iphone|ipad/i.test(u) ? 'iPhone' + (/ OS (\d+)/.exec(u) ? ' iOS ' + / OS (\d+)/.exec(u)[1] : '') : /android/i.test(u) ? 'Android ' + (/Android (\d+)/.exec(u)?.[1] || '') : 'Computer';
+  return `${os.trim()}, ${matchMedia('(display-mode: standalone)').matches || navigator.standalone ? 'installed' : 'in the browser'}, app version ${version}`;
+};
+document.querySelector('#help').hidden = false;
 // A new version loads by itself, but never while a form is open.
 const sw = navigator.serviceWorker, had = sw?.controller; let fresh = false;
 const renew = () => { if (fresh && !document.querySelector('dialog[open]')) location.reload(); };
@@ -57,7 +65,7 @@ const installed = matchMedia('(display-mode: standalone)').matches || navigator.
 if (!installed) {
   const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || navigator.maxTouchPoints > 1 && /mac/i.test(navigator.platform), box = document.createElement('div');
   box.className = 'card'; box.id = 'install';
-  box.innerHTML = '<h3>Put this app on your phone</h3>' + (ios ? '<ol><li>Open this page in Safari.</li><li>Tap the Share button, the square with an arrow going up.</li><li>Tap Add to Home Screen, then Add.</li></ol>'
+  box.innerHTML = '<h3>Put this app on your phone</h3>' + (ios ? '<ol><li>Open this page in Safari.</li><li>Tap the Share button, the square with an arrow going up. If you cannot see it, tap the three dots first.</li><li>Tap Add to Home Screen, then Add.</li></ol>'
     : '<p id="how">Open the browser menu (three dots), then tap Install app or Add to Home screen.</p><button id="doinstall" class="go wide" hidden>Install app</button>') + '<p class="soft">Install it first, then open it from your home screen and add your work there.</p>';
   document.querySelector('#t-shifts').prepend(box);
   let ask;

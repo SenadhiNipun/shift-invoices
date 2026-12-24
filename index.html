@@ -66,7 +66,7 @@ dialog{outline:none}#sf>.q:first-child,#df>.q:first-child{margin-top:4px}
 .soft{color:var(--soft);font-size:14px}
 label{display:block;font-size:14px;font-weight:600;margin-top:12px}
 input,select,textarea{display:block;width:100%;min-height:46px;margin-top:4px;padding:9px 11px;font:inherit;font-weight:400;color:var(--ink);background:var(--field);border:1px solid var(--soft);border-radius:8px}
-input[type=checkbox]{width:22px;height:22px;min-height:0;margin:0;flex:none;accent-color:var(--pop)}
+input[type=checkbox],input[type=radio]{width:22px;height:22px;min-height:0;margin:0;flex:none;accent-color:var(--pop)}
 input[type=file]{padding:9px}
 .check{display:flex;gap:12px;align-items:center;min-height:44px;font-weight:400;font-size:16px}
 .g2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 12px}
@@ -192,7 +192,8 @@ body>header{padding-top:env(safe-area-inset-top)}
 </section>
 <section id="t-about-me" hidden><div class="card" id="l-me"></div><button id="mebtn" class="wide" data-a="open:me">Edit my details</button>
   <h2>Keep my data safe</h2><p>A backup is one file with everything in this app. It has your bank details, so keep it private.</p><button class="wide" data-a="backup">Save a backup</button>
-  <label class="up"><input type="file" id="restore" accept=".json,application/json"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M4 15v5h16v-5"/></svg><span>Bring back a backup<br><span class="soft">Choose the backup file</span></span></label></section>
+  <label class="up"><input type="file" id="restore" accept=".json,application/json"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M4 15v5h16v-5"/></svg><span>Bring back a backup<br><span class="soft">Choose the backup file</span></span></label>
+  <div id="help" hidden><h2>Help and feedback</h2><div class="card list"><a class="row" href="guide.html"><b>How to use this app</b><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></a><button class="row" data-a="open:feedback"><b>Send feedback</b><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button></div></div></section>
 </main>
 <nav aria-label="Sections"><a href="#shifts"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v9h-5.500v-6h-5v6H4z"/></svg>Home</a><a href="#invoices"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18v12H3zM12 14.500a2.500 2.500 0 100-5 2.500 2.500 0 000 5zM6.500 12h0m11 0h0"/></svg>Money</a><button data-a="add"><i><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></i>Add shift</button><a href="#setup"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V5h9v15M14 10h5v10M3 20h18M8 9h3m-3 4h3"/></svg>Companies</a><a href="#about-me"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12a4 4 0 100-8 4 4 0 000 8zM4.500 20.500c.6-4 3.700-5.500 7.500-5.500s6.900 1.500 7.500 5.500"/></svg>My details</a></nav>
 <dialog id="add" tabindex="-1"><div class="bar"><button type="button" data-a="close" aria-label="Back"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><h3>Add shift</h3></div><form id="addshift"><div id="sf"></div><button type="button" class="wide" data-a="more">Save and add another</button><div class="foot"><div id="calc" class="calc" aria-live="polite"></div><button class="go wide">Save shift</button></div></form></dialog>

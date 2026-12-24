@@ -179,6 +179,25 @@ const VIEWS = {
     const m = D.me;
     return { title: 'My details', form: meForm(m), submit: f => save('settings', { id: 'me', ...data(f) }) };
   },
+  feedback() {
+    const info = window.phoneInfo?.() || '';
+    return { title: 'Send feedback', go: 'Send', form: `<p>What went wrong, or what was hard? Every note helps.</p><b class="q">What is it about?</b>${['Something is broken', 'Something is hard to understand', 'I have an idea'].map((t, i) => `<label class="check"><input type="radio" name="kind" id="f-${i}" value="${t}" ${i ? '' : 'checked'}><span class="grow">${t}</span></label>`).join('')}
+      <label>Tell us what happened<textarea id="f-text" name="text" rows="6" required></textarea></label><p>Tap Send, then choose WhatsApp or Messages and pick the person who gave you this app.</p><p class="soft">Your note also says: ${esc(info)}. Nothing from your shifts, invoices or bank details is added.</p>`,
+      submit: async f => {
+        const v = data(f); if (!v.text.trim()) throw new Error('Write a few words first.');
+        const text = `Shift invoices feedback\n${v.kind}\n\n${v.text.trim()}\n\n${info}`, done = () => { if (view?.name === 'feedback') { closeAll(); toast('Thank you.'); } };
+        if (navigator.share) {
+          // Closing the share sheet keeps the note, so nothing typed is lost.
+          const sent = navigator.share({ text }).then(() => 'sent', e => e.name === 'AbortError' ? 'kept' : 'failed');
+          const r = await Promise.race([sent, new Promise(ok => setTimeout(ok, 1500, 'open'))]);
+          if (r === 'open') sent.then(x => x === 'sent' && done());
+          if (r === 'sent') return done;
+          if (r !== 'failed') return () => {};
+        }
+        try { await navigator.clipboard.writeText(text); } catch { throw new Error('Could not open sharing. Copy your note and send it yourself.'); }
+        return () => toast('Copied. Paste it in a message to the person who gave you this app.');
+      } };
+  },
   pay(id) {
     const i = by('invoices', id), c = by('companies', i?.companyId); if (!i) return;
     return {
@@ -232,7 +251,7 @@ function closeAll() { cellDlg.close(); dlg.close(); addDlg.close(); dlg.innerHTM
 // Close what is open. A screen that was opened from a company goes back to that company.
 function leave() { const to = ret; if (!to) return closeAll(); cellDlg.close(); draft = out = ret = null; open('co', to); }
 // What is typed on the open screen, to notice changes that are not saved yet.
-const typed = () => draft ? JSON.stringify([draft.map.edits, draft.map.del, draft.map.added, draft.map.opt, readMe(), $('#t-co')?.value]) : /^(shift|company|me|editinv)$/.test(view?.name) && $('#df') ? JSON.stringify([...new FormData($('#df'))]) : '';
+const typed = () => draft ? JSON.stringify([draft.map.edits, draft.map.del, draft.map.added, draft.map.opt, readMe(), $('#t-co')?.value]) : /^(shift|company|me|editinv|feedback)$/.test(view?.name) && $('#df') ? JSON.stringify([...new FormData($('#df'))]) : '';
 let warned = 0;
 function tryLeave() {
   if (dlg.open && clean !== typed() && Date.now() - warned > 4500) { warned = Date.now(); return toast('Not saved yet. Tap back again to leave without saving.'); }
