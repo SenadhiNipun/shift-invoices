@@ -60,17 +60,17 @@ const renew = () => { if (fresh && !document.querySelector('dialog[open]')) loca
 sw?.register('sw.js').then(r => addEventListener('visibilitychange', () => { if (!document.hidden) { renew(); r.update().catch(() => {}); } }));
 sw?.addEventListener('controllerchange', () => { if (had) { fresh = true; renew(); } });
 
-// Until it is installed, the first thing on the page says how to install it.
-const installed = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
-if (!installed) {
-  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || navigator.maxTouchPoints > 1 && /mac/i.test(navigator.platform), box = document.createElement('div');
-  box.className = 'card'; box.id = 'install';
-  box.innerHTML = '<h3>Put this app on your phone</h3>' + (ios ? '<ol><li>Open this page in Safari.</li><li>Tap the Share button, the square with an arrow going up. If you cannot see it, tap the three dots first.</li><li>Tap Add to Home Screen, then Add.</li></ol>'
-    : '<p id="how">Open the browser menu (three dots), then tap Install app or Add to Home screen.</p><button id="doinstall" class="go wide" hidden>Install app</button>') + '<p class="soft">Install it first, then open it from your home screen and add your work there.</p>';
+// Until it is installed, the first thing on the page says how to install it on this phone.
+const help = window.installHelp;
+if (!help.installed) {
+  const box = document.createElement('div'); box.className = 'card'; box.id = 'install';
+  const phone = !help.title.startsWith('Open'), title = phone ? 'Put this app on your phone' : help.title;
+  box.innerHTML = `<h3>${title}</h3>${phone ? `<p class="soft">Steps for ${help.title}</p>` : ''}<div id="how">${help.html}</div><button id="doinstall" class="go wide" hidden>Install app</button><p class="soft">Install it first, then open it from your home screen and add your work there.</p>`;
   document.querySelector('#t-shifts').prepend(box);
   let ask;
-  addEventListener('beforeinstallprompt', e => { e.preventDefault(); ask = e; if (!ios) { box.querySelector('#how').hidden = true; box.querySelector('#doinstall').hidden = false; } });
-  box.addEventListener('click', async e => { if (e.target.id !== 'doinstall' || !ask) return; ask.prompt(); await ask.userChoice; ask = null; box.querySelector('#doinstall').hidden = true; box.querySelector('#how').hidden = false; });
+  const offer = on => { box.querySelector('#how').hidden = on; box.querySelector('#doinstall').hidden = !on; };
+  addEventListener('beforeinstallprompt', e => { if (help.kind === 'computer') return; e.preventDefault(); ask = e; offer(true); });
+  box.addEventListener('click', async e => { if (e.target.id !== 'doinstall' || !ask) return; ask.prompt(); await ask.userChoice; ask = null; offer(false); });
   addEventListener('appinstalled', () => { box.innerHTML = '<h3>Installed</h3><p>Open Shift invoices from your home screen.</p>'; });
 }
 }

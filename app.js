@@ -6,7 +6,7 @@ const D = { companies: [], templates: [], shifts: [], invoices: [], me: {} };
 const dlg = $('#dlg'), cellDlg = $('#cell'), addDlg = $('#add');
 // Focus the screen itself, not its back button, so no ring is drawn around the button.
 for (const d of [dlg, cellDlg, addDlg]) { const show = d.showModal; d.showModal = () => { show.call(d); d.focus({ preventScroll: true }); }; }
-let db, downloads, ready = false, view = null, draft = null, out = null, saving = false, seg = 'wait', used = false, ret = null, clean = '', forCo = null;
+let db, downloads, ready = false, view = null, draft = null, out = null, saving = false, seg = 'wait', used = false, ret = null, clean = '', forCo = null, only = '';
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const by = (k, id) => D[k].find(x => x.id === id);
 const $$$ = c => '$' + money(c);
@@ -36,6 +36,8 @@ const paidOn = i => i.paidDate || i.date;
 const many = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const line = s => `<span class="day">${dayName(s.date)}<b>${local(s.date).getDate()}</b>${short(s.date).split(' ')[1]}</span><span class="grow">${t12(s.start)} – ${t12(s.end)}<br><span class="soft">${hrs(workedMins(s))} hours${Number(s.brk) ? `<br>${Number(s.brk)} min interval` : ''}${s.note ? '<br>' + esc(s.note) : ''}</span></span><span class="num">${$$$(cents(s))}</span>`;
 const sumOf = l => l.reduce((a, i) => a + totals(invShifts(i), i.gst).total, 0);
+// Money page: show one company, or all of them when only is empty.
+const coKey = i => by('companies', i.companyId) ? i.companyId : 'gone', shown = i => !only || coKey(i) === only;
 const coName = i => by('companies', i.companyId)?.name || 'Deleted company';
 // Money still to come: a card with the button to press when it arrives.
 function card(i) {
@@ -62,21 +64,27 @@ function render() {
   if (sel.dataset.o !== opts) { sel.innerHTML = opts; sel.dataset.o = opts; $('#m-cos').innerHTML = coBtns('m'); if (by('companies', was)) sel.value = was; else prefill('m'); marks('m'); }
   $('#l-shifts').innerHTML = D.companies.length && (un.length || $('#noco').hidden) ? '<h2 id="ready">Ready to invoice</h2>' + (D.companies.map(c => {
     const l = unbilled(c.id); if (!l.length) return '';
-    return `<div class="card"><div class="top"><h3>${esc(c.name)}</h3><span class="num big">${$$$(l.reduce((a, s) => a + cents(s), 0))}</span></div>${l.map(s => `<button class="row" data-a="open:shift:${s.id}">${line(s)}</button>`).join('')}<button class="go wide" data-a="open:make:${c.id}">Create invoice</button></div>`;
+    return `<div class="card"><div class="top"><h3>${esc(c.name)}</h3><span class="num big">${$$$(l.reduce((a, s) => a + cents(s), 0))}</span></div><button class="bill" data-a="open:make:${c.id}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM9 12h6M9 16h6"/></svg>Create invoice</button>${l.map(s => `<button class="row" data-a="open:shift:${s.id}">${line(s)}</button>`).join('')}</div>`;
   }).join('') || '<p>Nothing waiting. After your next shift, tap Add shift below.</p>') : '';
-  const weeks = [...new Set(paid.map(i => weekOf(paidOn(i))))];
-  const late = wait.filter(i => i.due < today()), open1 = new Set([...document.querySelectorAll('#l-invoices details[open]')].map(e => e.dataset.i)), ready$ = un.reduce((a, s) => a + cents(s), 0);
-  $('#l-invoices').innerHTML = `<div class="seg"><button data-a="seg:wait" aria-pressed="${seg === 'wait'}">Waiting<b>${$$$(sumOf(wait))}</b><span>${many(wait.length, 'invoice')}</span></button><button data-a="seg:paid" aria-pressed="${seg === 'paid'}">Paid<b>${$$$(sumOf(paid))}</b><span>${many(paid.length, 'invoice')}</span></button></div>`
-    + (seg === 'wait' ? (late.length ? `<p class="tag late">${$$$(sumOf(late))} is late. Ask the company about it.</p>` : '') + (wait.map(card).join('') || `<p class="none">${D.invoices.length ? 'Nothing to wait for. Everyone has paid you.' : 'No invoices yet. Make one from your shifts on Home, and the money you are owed shows here.'}</p>`) + (ready$ ? `<div class="card list"><a class="row" href="#shifts"><span class="grow"><b>Not on an invoice yet</b><br><span class="soft">${many(un.length, 'shift')} on Home</span></span><span class="num">${$$$(ready$)}</span>${ICON.next}</a></div>` : '')
-      : weeks.map(w => { const l = paid.filter(i => weekOf(paidOn(i)) === w); return `<div class="week"><div class="top"><h2>${weekName(w)}</h2><span class="num big">${$$$(sumOf(l))}</span></div>${weekName(w) === range(w) ? '' : `<p class="soft">${range(w)}</p>`}<div class="card list">${l.map(got).join('')}</div>${downloads ? `<button class="wide" data-a="paidpdf:${w}">Save this week as PDF</button>` : ''}</div>`; }).join('') + (weeks.length > 1 && downloads ? '<button class="wide" data-a="paidpdf:all">Save everything paid as one PDF</button>' : '') || '<p class="none">Nothing here yet. When money arrives, tap I got paid on the invoice. It moves here with its shifts.</p>');
-  $('#l-invoices').querySelectorAll('details').forEach(e => { e.dataset.i = e.querySelector('[data-a^="open:view"],[data-a^="open:editinv"]').dataset.a; if (open1.has(e.dataset.i)) e.open = true; });
+  const cos = [...new Map(D.invoices.map(i => [coKey(i), coName(i)]))].sort((a, z) => a[1].localeCompare(z[1]));
+  if (only && !cos.some(([k]) => k === only)) only = '';
+  moneyList(un.filter(s => !only || s.companyId === only), wait.filter(shown), paid.filter(shown), cos);
   $('#l-companies').innerHTML = D.companies.map(c => `<button class="row" data-a="open:co:${c.id}"><span class="dot" aria-hidden="true">${esc([...c.name][0] || '')}</span><span class="grow"><b>${esc(c.name)}</b><br><span class="soft">$${money(Math.round(c.rate * 100))} an hour, ${by('templates', c.tpl) ? 'own invoice file' : 'simple invoice'}</span></span>${ICON.next}</button>`).join('');
   const loose = D.templates.filter(t => !D.companies.some(c => c.tpl === t.id)); $('#t-loose').hidden = !loose.length; $('#co-none').hidden = D.companies.length > 0;
-  $('#l-templates').innerHTML = loose.map(t => `<button class="row" data-a="open:template:${t.id}"><span class="grow"><b>${esc(t.name)}</b><br><span class="soft">${KIND[t.kind]}, no company uses it</span>${(t.map.v || 1) < 3 ? '<br><span class="tag">Check and save</span>' : ''}</span>${ICON.next}</button>`).join('');
+  $('#l-templates').innerHTML = loose.map(t => `<button class="row" data-a="open:template:${t.id}"><span class="grow"><b>${esc(t.name)}</b><br><span class="soft">${KIND[t.kind]}, no company uses it</span>${stale(t.map) ? '<br><span class="tag">Check and save</span>' : ''}</span>${ICON.next}</button>`).join('');
   const m = D.me, info = [['ABN', m.abn], ['Address', m.address], ['Phone', m.phone], ['Email', m.email], ['Bank', m.bank], ['BSB', m.bsb], ['Account number', m.acc]];
   $('#l-me').innerHTML = m.name ? `<h3 class="who">${esc(m.name)}</h3><dl>${info.map(([k, v]) => `<div><dt>${k}</dt><dd class="${v ? '' : 'soft'}">${v ? esc(v) : 'Not added'}</dd></div>`).join('')}</dl>` : '<p>Add your name, ABN and bank account once. The app puts them on every invoice.</p>';
   $('#mebtn').textContent = m.name ? 'Edit my details' : 'Add my details'; $('#mebtn').className = m.name ? 'wide' : 'go wide';
   if (view?.name === 'co' && dlg.open) { const y = dlg.scrollTop; open('co', view.id); dlg.scrollTop = y; }
+}
+// The Money page: company buttons, the Waiting and Paid totals, then the invoices.
+function moneyList(un, wait, paid, cos) {
+  const weeks = [...new Set(paid.map(i => weekOf(paidOn(i))))];
+  const late = wait.filter(i => i.due < today()), open1 = new Set([...document.querySelectorAll('#l-invoices details[open]')].map(e => e.dataset.i)), ready$ = un.reduce((a, s) => a + cents(s), 0);
+  $('#l-invoices').innerHTML = (cos.length > 1 ? `<div class="chips cos pick" role="group" aria-label="Choose a company">${[['', 'All'], ...cos].map(([k, n]) => `<button data-a="only:${k}" aria-pressed="${k === only}">${esc(n)}</button>`).join('')}</div>` : '') + `<div class="seg"><button data-a="seg:wait" aria-pressed="${seg === 'wait'}">Waiting<b>${$$$(sumOf(wait))}</b><span>${many(wait.length, 'invoice')}</span></button><button data-a="seg:paid" aria-pressed="${seg === 'paid'}">Paid<b>${$$$(sumOf(paid))}</b><span>${many(paid.length, 'invoice')}</span></button></div>`
+    + (seg === 'wait' ? (late.length ? `<p class="tag late">${$$$(sumOf(late))} is late. Ask the company about it.</p>` : '') + (wait.map(card).join('') || `<p class="none">${only ? `No unpaid invoices for ${esc(cos.find(([k]) => k === only)[1])}.` : D.invoices.length ? 'Nothing to wait for. Everyone has paid you.' : 'No invoices yet. Make one from your shifts on Home, and the money you are owed shows here.'}</p>`) + (ready$ ? `<div class="card list"><a class="row" href="#shifts"><span class="grow"><b>Not on an invoice yet</b><br><span class="soft">${many(un.length, 'shift')} on Home</span></span><span class="num">${$$$(ready$)}</span>${ICON.next}</a></div>` : '')
+      : weeks.map(w => { const l = paid.filter(i => weekOf(paidOn(i)) === w); return `<div class="week"><div class="top"><h2>${weekName(w)}</h2><span class="num big">${$$$(sumOf(l))}</span></div>${weekName(w) === range(w) ? '' : `<p class="soft">${range(w)}</p>`}<div class="card list">${l.map(got).join('')}</div>${downloads ? `<button class="wide" data-a="paidpdf:${w}">Save this week as PDF</button>` : ''}</div>`; }).join('') + (weeks.length > 1 && downloads ? '<button class="wide" data-a="paidpdf:all">Save everything paid as one PDF</button>' : '') || (only ? `<p class="none">No paid invoices for ${esc(cos.find(([k]) => k === only)[1])} yet.</p>` : '') || '<p class="none">Nothing here yet. When money arrives, tap I got paid on the invoice. It moves here with its shifts.</p>');
+  $('#l-invoices').querySelectorAll('details').forEach(e => { e.dataset.i = e.querySelector('[data-a^="open:view"],[data-a^="open:editinv"]').dataset.a; if (open1.has(e.dataset.i)) e.open = true; });
 }
 function tab() {
   const t = ['shifts', 'invoices', 'setup', 'about-me'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'shifts';
@@ -204,7 +212,7 @@ const VIEWS = {
     return {
       title: 'Money received', go: 'Yes, I got paid', form: `<div class="card"><h3>${esc(c?.name || 'Deleted company')}</h3><p class="num huge">${$$$(sumOf([i]))}</p><p class="soft">${esc(i.no)}, ${many(i.shiftIds.length, 'shift')}</p></div>
         <b class="q">When did the money arrive?</b><div class="chips">${[['Today', 0], ['Yesterday', -1]].map(([t, n]) => `<button type="button" data-a="got:${addDays(today(), n)}">${t}</button>`).join('')}</div>${inp('p', 'paidDate', 'Date', today(), `type="date" max="${today()}" required`)}<p>These shifts are then finished. They move to Paid, and new shifts go on your next invoice.</p>`,
-      submit: async f => { await save('invoices', { ...by('invoices', id), status: 'paid', paidDate: data(f).paidDate }); seg = 'paid'; location.hash = 'invoices'; return () => { closeAll(); render(); toast('Paid. You can find it here any time.'); }; },
+      submit: async f => { await save('invoices', { ...by('invoices', id), status: 'paid', paidDate: data(f).paidDate }); seg = 'paid'; if (!shown(by('invoices', id))) only = ''; location.hash = 'invoices'; return () => { closeAll(); render(); toast('Paid. You can find it here any time.'); }; },
     };
   },
   editinv(id) { const i = by('invoices', id); return i && VIEWS.make(i.companyId, i); },
@@ -224,7 +232,7 @@ const VIEWS = {
         const i = { id: inv?.id || newId(), companyId: cid, no: v.no, date: v.date, due: v.due, gst: !!v.gst, status: 'sent', shiftIds, at: inv?.at || Date.now() };
         await save('invoices', i);
         if (!by('invoices', i.id)) D.invoices.push(i);
-        seg = 'wait'; location.hash = 'invoices'; render();
+        seg = 'wait'; only = ''; location.hash = 'invoices'; render();
         return () => open('view', i.id).catch(oops);
       },
     };
@@ -235,7 +243,7 @@ function coPage(id) {
   const c = by('companies', id); if (!c) return closeAll();
   const t = by('templates', c.tpl), inv = D.invoices.filter(i => i.companyId === id).sort((a, z) => z.date.localeCompare(a.date) || z.at - a.at), un = unbilled(id), sum = p => $$$(sumOf(inv.filter(i => (i.status === 'paid') === p))), other = D.templates.filter(x => x.id !== c.tpl);
   dlg.innerHTML = bar(c.name) + `<div class="card tri"><div><b>${$$$(un.reduce((a, s) => a + cents(s), 0))}</b>To invoice</div><div><b>${sum(false)}</b>Waiting</div><div><b>${sum(true)}</b>Paid</div></div>${un.length ? `<button class="go wide" data-a="open:make:${id}">Create invoice</button>` : ''}
-    <h2>Invoice file</h2>${t ? `<div class="card"><div class="file"><span class="dot" aria-hidden="true">${KIND[t.kind]}</span><span class="grow"><b>${esc(t.name)}</b><br><span class="soft">${(t.map.v || 1) < 3 ? 'Check it and save it once' : 'Every invoice for this company uses it'}</span></span></div><button class="wide" data-a="open:template:${t.id}">See or fix it</button></div>${upBtn(id, 'Use a different file', 'Word, Excel or PDF')}`
+    <h2>Invoice file</h2>${t ? `<div class="card"><div class="file"><span class="dot" aria-hidden="true">${KIND[t.kind]}</span><span class="grow"><b>${esc(t.name)}</b><br><span class="soft">${stale(t.map) ? 'Check it and save it once' : 'Every invoice for this company uses it'}</span></span></div><button class="wide" data-a="open:template:${t.id}">See or fix it</button></div>${upBtn(id, 'Use a different file', 'Word, Excel or PDF')}`
       : `<p>Does this company have its own invoice? Add it and the app fills it in for you.</p>${upBtn(id, 'Add their invoice file', 'Word, Excel or PDF')}<button class="wide" data-a="open:sample:${id}">No file? See the simple invoice</button>`}
     ${other.length ? `<label>Or choose a file you already added<select id="co-tpl"><option value="">${t ? 'Keep this one' : 'Simple invoice'}</option>${other.map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('')}${t ? '<option value="none">Simple invoice</option>' : ''}</select></label>` : t ? `<button class="wide" data-a="plain:${id}" data-sure="Stop using this file? Tap again">Use the simple invoice instead</button>` : ''}
     <h2>Company details</h2><div class="card list"><button class="row" data-a="open:company:${id}"><span class="grow"><b>$${money(Math.round(c.rate * 100))} an hour</b><br><span class="soft">${[c.sat && `Saturday $${money(Math.round(c.sat * 100))}`, c.sun && `Sunday $${money(Math.round(c.sun * 100))}`, `${Number(c.terms) || 0} days to pay`, c.address ? '' : 'no address yet'].filter(Boolean).join(', ')}</span></span>${ICON.next}</button></div>
@@ -316,7 +324,7 @@ async function editTemplate(id, kept) {
   forCo = null;
   draft = { t: full, p, ruled: t.kind === 'pdf' && p.pages.map(ruledLines), map: kept?.map || structuredClone(t.map), name: kept?.name ?? t.name, zoom: false, fix: !!kept?.fix };
   // Templates saved before the app could spot empty name, ABN and bank places get them now.
-  if ((draft.map.v || 1) < 3) {
+  if (stale(draft.map)) {
     const old = draft.map, fresh = autoMap(p.rows, t.kind, draft.ruled), have = tokens(Object.values(fresh.edits).join(' '));
     // Keep what was added by hand, except details the app now finds a proper place for.
     for (const [id, x] of Object.entries(old.edits)) { const c = p.rows.flatMap(r => r.cells).find(c => c.id === id), q = tokens(x); if (!(id in fresh.edits) && c && !c.text.trim() && !(q.length && q.every(k => have.includes(k)))) fresh.edits[id] = x; }
@@ -423,7 +431,7 @@ async function viewInvoice(id) {
   out = { ...r, name: `${i.no} ${c.name}`.replace(/[^\w\- ]+/g, '-') };
   $('#busy').remove();
   $('#acts').innerHTML = downloads ? `${i.status === 'paid' ? '' : '<p>Send this to the company. When the money arrives, tap I got paid.</p>'}<button class="go wide" data-a="dl:pdf">Save or send PDF</button><div class="btns two">${r.word ? '<button data-a="dl:word">Save or send Word</button>' : ''}${r.excel ? '<button data-a="dl:excel">Save or send Excel</button>' : ''}${i.status === 'paid' ? '' : `<button data-a="open:pay:${id}">I got paid</button>`}</div>${note(r)}` : '<p>Saving files is not available in this view. Open the page in your browser or update the Claude app.</p>';
-  if (tp && (tp.map.v || 1) < 3) $('#acts').insertAdjacentHTML('beforeend', '<p><b>Check this template first:</b> the app now finds more parts of it. Open the company, check the file and save.</p>');
+  if (tp && stale(tp.map)) $('#acts').insertAdjacentHTML('beforeend', '<p><b>Check this template first:</b> the app now finds more parts of it. Open the company, check the file and save.</p>');
   if (i.gst && !r.gst) $('#acts').insertAdjacentHTML('beforeend', '<p><b>No GST line:</b> the total includes GST, but this template does not show it. Open the company, tap See or fix it, and add the GST field.</p>');
   if (r.gaps.length) $('#acts').insertAdjacentHTML('beforeend', `<p><b>Empty on this invoice:</b> ${r.gaps.map(esc).join(', ')}. Add ${r.gaps.length === 1 ? 'it' : 'them'} under Companies or My details.</p>`);
   if (r.rest.length) $('#acts').insertAdjacentHTML('beforeend', `<p><b>Still sample text:</b> ${r.rest.map(esc).join(', ')}. Open the company, tap See or fix it, then tap those words.</p>`);
@@ -443,11 +451,12 @@ const ACT = {
   brk: (p, n) => poke(p + '-brk', n), co: (p, id) => poke(p + '-companyId', id), day: (p, d) => poke(p + '-date', d), got: d => poke('p-paidDate', d),
   wk(w) { document.querySelectorAll('#df [name=s]').forEach(e => { e.checked = w === 'all' || e.dataset.w === w; }); makeSum(); },
   seg(s) { seg = s; render(); },
-  go(s) { if (s === 'ready') return $('#ready')?.scrollIntoView({ block: 'start' }); seg = s; location.hash = 'invoices'; render(); },
+  only(k = '') { only = k; render(); },
+  go(s) { if (s === 'ready') return $('#ready')?.scrollIntoView({ block: 'start' }); seg = s; only = ''; location.hash = 'invoices'; render(); },
   async paidpdf(w) {
-    const l = D.invoices.filter(i => i.status === 'paid' && (w === 'all' || weekOf(paidOn(i)) === w)).sort((a, z) => paidOn(a).localeCompare(paidOn(z)));
-    const pdf = await paidPdf(w === 'all' ? 'All paid invoices' : 'Paid ' + range(w), l.map(i => ({ no: i.no, name: by('companies', i.companyId)?.name || 'Deleted company', paid: paidOn(i), gst: i.gst, shifts: invShifts(i) })), D.me);
-    out = { pdf, name: w === 'all' ? 'Paid invoices' : 'Paid week ' + w }; await ACT.dl('pdf');
+    const l = D.invoices.filter(i => i.status === 'paid' && shown(i) && (w === 'all' || weekOf(paidOn(i)) === w)).sort((a, z) => paidOn(a).localeCompare(paidOn(z)));
+    const co = only && l[0] ? coName(l[0]) : '', pdf = await paidPdf((w === 'all' ? 'All paid invoices' : 'Paid ' + range(w)) + (co && ', ' + co), l.map(i => ({ no: i.no, name: by('companies', i.companyId)?.name || 'Deleted company', paid: paidOn(i), gst: i.gst, shifts: invShifts(i) })), D.me);
+    out = { pdf, name: (w === 'all' ? 'Paid invoices' : 'Paid week ' + w) + (co && ' ' + co.replace(/[^\p{L}\p{N} _-]/gu, '').trim()) }; await ACT.dl('pdf');
   },
   mode() { readTpl(); if (draft.fix) return ACT.trytpl(); mode(true); $('#fix').scrollIntoView(); },
   async unpaid(id) { const { paidDate, ...i } = by('invoices', id); await save('invoices', { ...i, status: 'sent' }); toast('Moved back to Waiting.'); },
@@ -493,7 +502,7 @@ const ACT = {
   },
 };
 // Only the paid version has accounts.
-window.account?.start({ VIEWS, ACT, open, closeAll, toast, inp, esc });
+window.account?.start({ VIEWS, ACT, open, closeAll, toast, inp, esc, made: since => D.invoices.filter(i => i.at >= since).length });
 document.addEventListener('click', async e => {
   const b = e.target.closest('[data-a]');
   if (!b) {

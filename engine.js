@@ -55,7 +55,7 @@ const SHIFT = Object.keys(FIELDS['Each shift (the line repeats)']);
 const TOKEN = /\{\{?\s*(\w+)\s*\}?\}/g;
 const tokens = t => [...t.matchAll(TOKEN)].map(m => m[1]);
 const isShift = t => tokens(t).some(k => SHIFT.includes(k));
-const fill = (t, v) => { const s = t.replace(TOKEN, (m, k) => k in v ? String(v[k] ?? '') : m); return t.includes('{note}') && !v.note ? s.replace(/ {2,}/g, ' ').trim() : s; };
+const fill = (t, v) => { if ('my_phone' in v && !(v.my_phone && v.my_email)) t = t.replace('{my_phone} / {my_email}', '{my_phone}{my_email}'); const s = t.replace(TOKEN, (m, k) => k in v ? String(v[k] ?? '') : m); return t.includes('{note}') && !v.note ? s.replace(/ {2,}/g, ' ').trim() : s; };
 
 function invoiceValues(inv, shifts, c, me) {
   const t = totals(shifts, inv.gst), ds = shifts.map(s => s.date).sort();
@@ -73,6 +73,10 @@ const shiftValues = s => ({ date: dmy(s.date), day: dayName(s.date), start: t12(
 const DATE = /[Dd]{1,2}[\/\-. ][Mm]{1,2}[\/\-. ][Yy]{2,4}|\d{4}-\d{2}-\d{2}|\d{1,2}(?:st|nd|rd|th)?[\/\-. ]+(?:\d{1,2}|[A-Za-z]{3,9})[\/\-., ]+\d{2,4}|[A-Za-z]{3,9}\.? \d{1,2},? \d{4}/;
 const NUM = /\d[\d,]*(?:\.\d+)?(?![\d.]*\s*%)|\bX+(?:[.,]X+)*\b/;
 const INVNO = /[A-Za-z]{0,6}[-\/]?\d[\w\-\/]*/;
+// A template can mark its places with brackets: "[Due Date]", "LKR [0.00]", "[0.0 hrs]". The brackets go away with the sample.
+const inSlot = (t, re) => !what(t) && (!t.trim() || re.test(t) || (re === NUM ? /^\s*(?:sub\s*-?\s*)?(?:total|amount|hours|hrs|rate|gst)\s*$/i : re === DATE ? /\bdate\b|\bd{1,2}\b/i : /\binv|\bno\b|number|#/i).test(t));
+const spot = (t, re) => { const m = /\[([^\[\]]*)\]/.exec(t); return m && inSlot(m[1], re) ? m : re.exec(t); };
+const putIn = (t, re, k) => { const m = spot(t, re); return !m ? t : t.slice(0, m.index) + (m[0][0] === '[' && re === NUM && NUM.test(m[1]) ? m[1].replace(NUM, k) : k) + t.slice(m.index + m[0].length); };
 const LABELS = [
   ['invoice_no', /\binv(?:oice)?\s*(?:no\b|num(?:ber)?\b|#|id\b)[\s.:#]*|^(?:tax\s+)?invoice\s+(?=[A-Z]{0,5}-?\d)/i, INVNO],
   ['due_date', /^(?:payment\s+|invoice\s+)?due\b(?:\s+(?:date|by|on)\b)?|\b(?:payment\s+due|due\s+(?:date|by|on))\b/i, DATE],
@@ -88,6 +92,8 @@ const COLS = [
   ['break', /break|interval|lunch/i], ['rate', /rate|price|cost/i], ['hours', /hour|hrs|qty|quantity|units/i], ['amount', /amount|total/i],
   ['desc', /desc|detail|service|item|work|shift|task|particular/i], ['time', /time/i],
 ];
+const SLOT = /^\s*\[([^\[\]]*)\]\s*$/; // a cell that is only a place to fill
+const colOf = t => /desc|detail/i.test(t) && /date|period/i.test(t) ? 'desc' : COLS.find(x => x[1].test(t))?.[0];
 const STOP = /\b(?:sub\s*-?\s*total|total|gst|tax|bank|bsb|account|abn|due|payment|balance|thank)/i;
 const near = (cells, h) => {
   if (h.x == null) return cells.find(c => c.col === h.col);
@@ -124,14 +130,16 @@ function splitEmail(c) {
 }
 const oneLine = t => t.split('\n').map(s => s.trim().replace(/[,;]+$/, '')).filter(Boolean).join(', ');
 // Sample text that would still be printed on the invoice.
+// Saved with an earlier version that missed something: the app finds the parts again and asks for a check.
+const stale = map => (map.v || 1) < 3 || Object.values(map.edits).some(t => /\[[^\[\]]*\{\w+\}/.test(t));
 const leftovers = (rows, map) => rows.filter(r => !map.del[r.id]).flatMap(r => r.cells).filter(c => { const t = (map.edits[c.id] ?? c.text).trim(); return LEFT.test(t) || ROLE.test(t) || ROLE.test(t.split(/:\s*/).slice(1).join(':')); });
 function findMine(rows, edits, del, kind) {
-  const out = {}, heads = [], empty = t => !t.replace(/[\s:._\-–—#…]/g, '');
+  const out = {}, heads = [], hasBsb = rows.some(r => r.cells.some(c => /\bbsb\b/i.test(edits[c.id] ?? c.text))), empty = t => !t.replace(/\[[\dXx\s-]+\]/g, '').replace(/[\s:._\-–—#…]/g, '');
   const free = c => c && !(c.id in edits) && !(c.id in out);
   for (const r of rows) {
     if (r.blank || del[r.id] || r.cells.some(c => edits[c.id] && isShift(edits[c.id]))) continue;
     const here = r.cells.flatMap(c => {
-      const t = c.text.trim();
+      const t = c.text.trim().replace(/\s*\([^()]*\)\s*:?$/, '');
       return /^(?:bill(?:ed)?\s*to|invoice\s*to|to|client|customer|company)(?:\s+details)?\s*:?$/i.test(t) ? [{ c, k: THEIRS }] : /^(?:from|contractor|supplier|payee|my\s+details|pay\s*to|(?:payment|bank(?:ing)?|account)\s+(?:details|info(?:rmation)?))\s*:?$/i.test(t) ? [{ c, k: MY }] : [];
     });
     if (here.length) { heads.push(here); continue; }
@@ -141,10 +149,13 @@ function findMine(rows, edits, del, kind) {
       const word = /\b(?:client|customer)\b/i.test(text) ? THEIRS : /\b(?:your|my|contractor|employee)\b/i.test(text) ? MY : side?.k || MY;
       const key = k => word[k] || (word === THEIRS && /^(?:bsb|acc|bank)$/.test(k) ? MY[k] : null);
       const swapped = c.text.replace(HOLDER, (m, t) => {
+        // In Australia the BSB is the branch.
+        if (/\bbranch\b/i.test(t)) { if (hasBsb) return m; const l = r.cells[i - 1]; if (free(l)) out[l.id] = l.text.replace(/branch(?:\s+name)?/i, 'BSB'); return '{bsb}'; }
         const k = what(t), set = /\b(?:company|employer|client|customer|business)\b/i.test(t) ? THEIRS : /\b(?:your|my|cleaner|contractor|employee)\b/i.test(t) || /^(?:bsb|acc|bank)$/.test(k) ? MY : side?.k || MY;
+        if (set === MY && k === 'email' && /\b(?:phone|mobile)\b/i.test(t)) return '{my_phone} / {my_email}';
         return k && set[k] ? `{${set[k]}}` : m;
       });
-      if (swapped !== c.text) { out[c.id] = swapped; return; }
+      if (swapped !== c.text) { out[c.id] = swapped.includes('{bsb}') ? swapped.replace(/^(\s*)branch(?:\s+name)?/i, '$1BSB') : swapped; return; }
       const colon = c.text.indexOf(':'), val = c.text.slice(colon + 1).trim();
       if (ROLE.test(val) && what(val)) { out[c.id] = (colon < 0 ? '' : c.text.slice(0, colon + 1) + ' ') + `{${MY[what(val)]}}`; return; }
       const hit = MINE.map(([k, re]) => [k, re.exec(text)]).find(q => q[1]); if (!hit) return;
@@ -173,13 +184,13 @@ function autoMap(rows, kind, ruled) {
   const edits = {}, del = {}, opt = {}, added = [], used = new Set(), left = new Set();
   let rowH = 0, maxRows = 0, cols = {};
   const hi = rows.findIndex(r => {
-    const k = r.cells.filter(c => c.text.trim() && !/\d/.test(c.text)).map(c => COLS.find(x => x[1].test(c.text.trim()))?.[0]);
+    const k = r.cells.filter(c => c.text.trim() && !/\d/.test(c.text)).map(c => colOf(c.text.trim()));
     return ['date', 'day', 'start', 'time', 'desc'].some(x => k.includes(x)) && ['hours', 'rate', 'amount'].some(x => k.includes(x));
   });
   if (hi >= 0) {
     const head = rows[hi];
     used.add(head.id);
-    for (const c of head.cells) { const k = COLS.find(x => x[1].test(c.text.trim()))?.[0]; if (k && !cols[k]) cols[k] = c; }
+    for (const c of head.cells) { const k = colOf(c.text.trim()); if (k && !cols[k]) cols[k] = c; }
     const body = [];
     let stop = null;
     for (const r of rows.slice(hi + 1)) {
@@ -201,9 +212,10 @@ function autoMap(rows, kind, ruled) {
     const grid = !first && kind === 'pdf' && gridBelow(head, stop, ruled?.[head.page]);
     const want = {
       date: () => '{date}', day: t => /\d/.test(t) && !cols.date ? '{day} {date}' : '{day}', start: () => '{start}', end: () => '{end}', time: () => '{start} - {end}',
-      break: t => !t.includes(':') && NUM.test(t) ? t.replace(NUM, '{break}') : '{break}', hours: t => !t.includes(':') && NUM.test(t) ? t.replace(NUM, '{hours}') : '{hours}',
-      rate: t => NUM.test(t) ? t.replace(NUM, '{rate}') : '${rate}', amount: t => NUM.test(t) ? t.replace(NUM, '{amount}') : '${amount}',
+      break: t => !t.includes(':') && spot(t, NUM) ? putIn(t, NUM, '{break}') : '{break}', hours: t => !t.includes(':') && spot(t, NUM) ? putIn(t, NUM, '{hours}') : '{hours}',
+      rate: t => spot(t, NUM) ? putIn(t, NUM, '{rate}') : '${rate}', amount: t => spot(t, NUM) ? putIn(t, NUM, '{amount}') : '${amount}',
       desc: t => {
+        if (SLOT.test(t)) return (dated ? '{note}' : '{date} {note}') + (cols.start || cols.time ? '' : ' ({start} - {end})');
         t = t.replace(/[,\s-]*\b(?:week|shift|day)\s*\d+\s*$/i, '');
         let s = DATE.test(t) ? t.replace(DATE, '{date}') : /^(?:site|location|job|client|service|item)\s*(?:[A-Z]|\d+)$/i.test(t.trim()) ? (dated ? '{note}' : '{date} {note}') : dated ? t : ('{date} ' + t).trim();
         if (SPAN.test(s)) s = s.replace(SPAN, '{start} - {end}');
@@ -234,32 +246,34 @@ function autoMap(rows, kind, ruled) {
     if (used.has(r.id)) return;
     r.cells.forEach((c, ci) => {
       if (c.id in edits) return;
+      const only = SLOT.exec(c.text), own = only && LABELS.find(l => l[1].test(only[1].trim()));
+      if (only) { if (own && !what(only[1])) edits[c.id] = c.text.replace(only[0].trim(), `{${own[0]}}`); return; }
       const lead = /^\s*/.exec(c.text)[0];
       let text = inline(c.text.slice(lead.length)), hit = null;
       for (const [k, label, val] of LABELS) {
         const m = label.exec(text);
         if (!m) continue;
-        const at = m.index + m[0].length, v = val.exec(text.slice(at));
-        if (v && v.index < 25) text = text.slice(0, at + v.index) + `{${k}}` + text.slice(at + v.index + v[0].length);
+        const at = m.index + m[0].length, v = spot(text.slice(at), val);
+        if (v && v.index < 25) text = text.slice(0, at) + putIn(text.slice(at), val, `{${k}}`);
         else hit ||= [k, val, m, at];
       }
       if (lead + text !== c.text) { edits[c.id] = lead + text; return; }
       if (!hit) return;
       const [k, val, , at] = hit;
       if (text.slice(at).replace(/\(.*?\)/g, '').replace(/[^A-Za-z]/g, '').length > 12) return; // a sentence, not a label
-      const cash = ['subtotal', 'gst', 'total'].includes(k), rest = r.cells.slice(ci + 1), stopAt = rest.findIndex(x => LABELS.some(l => l[1].test(x.text.trim())));
-      const open = (stopAt < 0 ? rest : rest.slice(0, stopAt)).filter(x => !(x.id in edits)), found = open.filter(x => val.test(x.text));
+      const cash = ['subtotal', 'gst', 'total'].includes(k), rest = r.cells.slice(ci + 1), stopAt = rest.findIndex(x => !SLOT.test(x.text) && LABELS.some(l => l[1].test(x.text.trim())));
+      const open = (stopAt < 0 ? rest : rest.slice(0, stopAt)).filter(x => !(x.id in edits)), found = open.filter(x => spot(x.text, val));
       // A totals line can hold the hours as well as the money.
       const under = h => h && found.find(x => near([x], h) && !x.text.includes('$')), hoursCell = /total$/.test(k) && cols.amount ? under(cols.hours) : null;
-      if (hoursCell) edits[hoursCell.id] = hoursCell.text.replace(NUM, '{total_hours}');
+      if (hoursCell) edits[hoursCell.id] = putIn(hoursCell.text, NUM, '{total_hours}');
       const none = x => cash && /^\s*n\/?a\s*$/i.test(x.text), left = found.filter(x => x !== hoursCell);
       const after = (cash ? left.find(x => x.text.includes('$')) || left.at(-1) || open.find(none) : left[0]) || (kind !== 'xlsx' && ((cash && cols.amount && open.find(x => !x.text.replace(/[\s$:_-]/g, '') && near([x], cols.amount))) || open.find(x => !x.text.replace(cash ? /[\s$:_-]/g : /[\s:_-]/g, '')))) || null;
       // Some layouts put the value under its label, sometimes with another line in between.
       const below = rows.slice(ri + 1, ri + 4).filter(x => !used.has(x.id) && x.page === r.page && (kind !== 'pdf' || x.y - r.y < 45))
-        .map(x => near(x.cells, c)).find(x => x && !(x.id in edits) && val.test(x.text) && x.text.trim().replace(val, '').length < 4 && !LABELS.some(l => l[1].test(x.text)));
+        .map(x => near(x.cells, c)).find(x => x && !(x.id in edits) && spot(x.text, val) && putIn(x.text.trim(), val, '').length < 4 && (SLOT.test(x.text) || !LABELS.some(l => l[1].test(x.text))));
       const blankNext = kind === 'xlsx' && r.cells.slice(ci + 1).find(x => !(x.id in edits) && !x.text.trim() && x.col - c.col < 4);
       const t = after || below || blankNext;
-      if (t) edits[t.id] = none(t) ? `\${${k}}` : val.test(t.text) ? t.text.replace(val, `{${k}}`) : (val === NUM && k !== 'total_hours' ? '$' : '') + `{${k}}`;
+      if (t) edits[t.id] = none(t) ? `\${${k}}` : spot(t.text, val) ? putIn(t.text, val, `{${k}}`) : (val === NUM && k !== 'total_hours' ? '$' : '') + `{${k}}`;
       else if (/:\s*$/.test(text)) edits[c.id] = text.trimEnd() + ` {${k}}`;
     });
   });
@@ -274,6 +288,8 @@ function autoMap(rows, kind, ruled) {
     if (extra || (i && del[l[i - 1].id] && r.cells.length === 1 && kind === 'pdf')) del[r.id] = 1;
   });
   Object.assign(edits, findMine(rows, edits, del, kind));
+  // "[0.00]" for something this app does not count, and "[UNPAID / PAID]".
+  for (const r of rows) for (const c of r.cells) if (!(c.id in edits) && !del[r.id]) { const t = c.text.replace(/\[\s*([0.,]+)\s*\]/g, '$1').replace(/\[\s*(?:unpaid\s*[\/|]\s*paid|paid\s*[\/|]\s*unpaid)\s*\]/i, 'UNPAID'); if (t !== c.text) edits[c.id] = t; }
   for (const r of rows) for (const c of r.cells) if (edits[c.id] && !left.has(c.id) && /^\W*\{(?:hours|rate|amount|total_hours|subtotal|gst|total)\}\W*$/.test(edits[c.id]) && /\d/.test(c.text)) opt[c.id] = { right: true };
   // Keep each shift value inside its own column.
   if (kind === 'pdf' && hi >= 0) for (const c of [...(rows.find(r => r.cells.some(q => isShift(edits[q.id] || '')))?.cells || []), ...added]) {
@@ -492,6 +508,14 @@ function cover(pg, c) {
   const [r, gg, b] = top.split(',').map(Number);
   return r * .3 + gg * .59 + b * .11 < 110;
 }
+// Where the next upright line to the right of this text stands, such as the side of a box.
+function wallAt(pg, c) {
+  const k = pg.scale, x0 = Math.round((c.x + 2) * k), y0 = Math.max(0, Math.round((c.y - c.size * 1.1) * k)), w = pg.canvas.width - x0, h = Math.round(c.size * 1.4 * k);
+  if (w < 1) return Infinity;
+  const d = pg.canvas.getContext('2d', { willReadFrequently: true }).getImageData(x0, y0, w, h).data, at = (x, y) => (y * w + x) * 4;
+  for (let x = 0; x < w; x++) { let y = 0; while (y < h && Math.abs(d[at(x, y)] - d[0]) + Math.abs(d[at(x, y) + 1] - d[1]) + Math.abs(d[at(x, y) + 2] - d[2]) > 24) y++; if (y === h) return (x0 + x) / k; }
+  return Infinity;
+}
 async function fillPdf(bytes, map, inv, shifts, c, me) {
   await need('pdflib');
   const { pages, rows } = await openPdf(bytes, 2.5), v = invoiceValues(inv, shifts, c, me), fields = [];
@@ -500,7 +524,7 @@ async function fillPdf(bytes, map, inv, shifts, c, me) {
     if (!gone && (t == null || t === cell.text)) continue;
     // The page becomes a picture, so the old invoice's values are really gone, not just hidden.
     const dark = cover(pages[cell.page], cell);
-    if (!gone && t.trim()) fields.push({ ...boxOf(cell, map.opt[cell.id]), page: cell.page, text: t, dark });
+    if (!gone && t.trim()) fields.push({ ...boxOf(cell, map.opt[cell.id]), wall: wallAt(pages[cell.page], cell), page: cell.page, text: t, dark });
   }
   for (const a of map.added) if (a.text.trim()) fields.push({ ...boxOf(a, map.opt[a.id]), page: a.page, text: a.text });
   const pdf = await PDFLib.PDFDocument.create(), F = PDFLib.StandardFonts, fonts = {};
@@ -534,8 +558,8 @@ async function fillPdf(bytes, map, inv, shifts, c, me) {
     // Long text gets a little smaller instead of running into the next column. line: what stands beside it.
     const squeeze = (f, text, line) => {
       if (f.right && text.length < 13) return f;
-      const w = wide(f, text), starts = line.filter(q => q !== f && Math.abs(q.y - f.y) < 3).map(q => ({ l: q.right ? q.x + q.w - wide(q, q.now) : q.x, r: q.right ? q.x + q.w : q.x + wide(q, q.now) }));
-      const free = f.right ? f.x + f.w - Math.max(18, ...starts.filter(q => q.l < f.x).map(q => q.r + 5)) : Math.min(p.w - 18, ...starts.filter(q => q.l > f.x || q.r > f.x + f.w + 20).map(q => q.l - 5)) - f.x;
+      const w = wide(f, text), starts = line.filter(q => !(q.x === f.x && q.w === f.w) && Math.abs(q.y - f.y) < 3).map(q => ({ l: q.right ? q.x + q.w - wide(q, q.now) : q.x, r: q.right ? q.x + q.w : q.x + wide(q, q.now) }));
+      const free = f.right ? f.x + f.w - Math.max(18, ...starts.filter(q => q.l < f.x).map(q => q.r + 5)) : Math.min(p.w - 18, (f.wall || Infinity) - 4, ...starts.filter(q => q.l > f.x || q.r > f.x + f.w + 20).map(q => q.l - 5)) - f.x;
       const room = f.max > 0 ? Math.min(free, f.max - 6) : free;
       return w > room && room > 0 ? { ...f, size: Math.max(f.size * .6, f.size * room / w) } : f;
     };
@@ -558,7 +582,7 @@ async function fillPdf(bytes, map, inv, shifts, c, me) {
     const vv = n < sheets - 1 ? { ...v, total_hours: '', subtotal: '', gst: '', total: 'next page' } : v;
     const mine = fields.filter(f => f.page === pi), part = shifts.slice(n * per, (n + 1) * per), lines = part.map(s => ({ ...vv, ...shiftValues(s) }));
     lines.forEach((q, i) => { const set = mine.filter(f => isShift(f.text)).map(f => ({ ...f, now: fill(f.text, q) })); for (const f of set) put(f, f.now, i * rowH, [...set, ...still]); });
-    const once = mine.filter(f => !isShift(f.text)).map(f => ({ ...f, now: fill(n < sheets - 1 ? f.text.replace(/\$(?=\{(?:subtotal|gst|total)\})/g, '') : f.text, vv) }));
+    const once = mine.filter(f => !isShift(f.text)).map(f => ({ ...f, now: fill(n < sheets - 1 ? f.text.replace(/(?:A?\$|\b[A-Z]{3}\b\s*\$?)\s*(?=\{(?:subtotal|gst|total)\})/g, '').replace(/(\{total_hours\})\s*(?:hours|hrs)\b/gi, '$1') : f.text, vv) }));
     for (const f of once) put(f, f.now, 0, [...once, ...still]);
   });
   return pdf.save();
@@ -614,7 +638,7 @@ async function paidPdf(title, list, me) {
   };
   const room = n => { if (!pg || y < 50 + n) { pg = pdf.addPage([595, 842]); y = 780; } };
   const rule = () => pg.drawLine({ start: { x: 48, y: y - 6 }, end: { x: 547, y: y - 6 }, thickness: .7, color: ink });
-  room(0); T(title, 48, { b: 1, z: 22 }); y -= 18; if (me.name) T(me.name, 48); y -= 30;
+  room(0); T(title, 48, { b: 1, z: 22, max: 499 }); y -= 18; if (me.name) T(me.name, 48); y -= 30;
   let sum = 0, all = 0;
   for (const i of list) {
     const t = totals(i.shifts, i.gst); sum += t.total; all += t.mins;

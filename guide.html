@@ -19,14 +19,18 @@ p{margin:8px 0}ol,ul{padding-left:24px;margin:8px 0}li{margin:7px 0}
 .card{background:var(--field);border-radius:20px;padding:16px 18px;margin-top:12px;box-shadow:0 1px 2px #13242e14,0 4px 16px #13242e0f}
 .card h3{margin-top:0}
 img{display:block;width:min(250px,80%);height:auto;margin:16px auto 8px;border-radius:20px;border:1px solid var(--line)}
+.pic{width:22px;height:22px;vertical-align:-5px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+button.go{width:100%;border:0;font:inherit;font-weight:700;cursor:pointer}summary{padding:12px 0;font-weight:700;cursor:pointer}
 </style></head><body>
 <header><h1>How to use Shift invoices</h1><p>Save your shifts, make the invoice each company wants, and see who has paid you.</p></header>
 <main>
 <section id="put"><h2>Put it on your phone first</h2>
 <p>Do this before you add any work. What you type in the browser may not move to the installed app.</p>
 <a class="go" href="./">Open the app</a>
+<div id="mine"></div><div id="others">
 <div class="card"><h3>iPhone</h3><ol><li>Open the app in Safari. If this page opened inside another app, copy the link and open it in Safari.</li><li>Tap the Share button, the square with an arrow going up. If you cannot see it, tap the three dots first.</li><li>Tap Add to Home Screen, then Add.</li></ol></div>
 <div class="card"><h3>Android</h3><ol><li>Open the app in Chrome.</li><li>Tap Install app. If there is no button, tap the three dots at the top, then Install app or Add to Home screen.</li></ol></div>
+</div>
 <p>From now on, open it from the icon on your home screen.</p></section>
 <h2>Make your first invoice</h2>
 <h3>1. Add your details</h3><p>Tap My details, then Add my details. Type your name, ABN and bank account. They go on your invoices.</p>
@@ -42,5 +46,11 @@ img{display:block;width:min(250px,80%);height:auto;margin:16px auto 8px;border-r
 <p>If something breaks or is hard to understand, go to My details and tap Send feedback. A screenshot helps too, but cover your bank details first.</p>
 <a class="go" href="./">Open the app</a>
 </main>
-<script>if (matchMedia('(display-mode: standalone)').matches || navigator.standalone) document.getElementById('put').hidden = true;</script>
+<script src="install.js"></script><script>
+if (installHelp.installed) document.getElementById('put').hidden = true;
+else {
+  document.getElementById('mine').innerHTML = `<div class="card"><h3>${installHelp.title}</h3>${installHelp.html}</div>`;
+  if (installHelp.kind !== 'computer') { const o = document.getElementById('others'), d = document.createElement('details'); d.innerHTML = '<summary>Using a different phone?</summary>'; o.before(d); d.append(o); }
+}
+</script>
 </body></html>
