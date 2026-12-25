@@ -25,6 +25,17 @@ function workedMins(s) {
 }
 const cents = s => Math.round(workedMins(s) * Number(s.rate) * 100 / 60);
 const money = c => (c / 100).toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+// The money every total and invoice is shown in. Chosen in My details.
+const MONEY = { AUD: ['Australian dollars', '$'], NZD: ['New Zealand dollars', '$'], GBP: ['British pounds', '£'], EUR: ['Euros', '€'], USD: ['US dollars', '$'], CAD: ['Canadian dollars', '$'], SGD: ['Singapore dollars', '$'], LKR: ['Sri Lankan rupees', 'Rs '], INR: ['Indian rupees', 'Rs '] };
+const curOf = me => MONEY[me?.cur] ? me.cur : 'AUD', sym = me => MONEY[curOf(me)][1];
+// "Rate (LKR)", "$" or "£" in a company's file, changed to the chosen money.
+const swapMoney = (t, me) => {
+  const code = curOf(me), s = sym(me);
+  return t.replace(/\b(?:AUD|NZD|GBP|EUR|USD|CAD|SGD|LKR|INR)\b/g, code).replace(/(?:\b(?:AU|US|NZ|A|S|C))?\$|£|€|₨|₹|\bRs\b\.?(?:\s*(?=[\d{\[])|(?=\s*(?:\)|$)))/g, () => s).replace(/Rs {2,}/g, 'Rs ').replace(/Rs (?=\)|$)/g, 'Rs');
+};
+// 13 hours 30 minutes, for reading; 13h 30m where there is little room.
+const longHrs = m => { const h = Math.floor(m / 60), q = m % 60, n = (x, w) => `${x} ${w}${x === 1 ? '' : 's'}`; return [h || !q ? n(h, 'hour') : '', q ? n(q, 'minute') : ''].filter(Boolean).join(' '); };
+const shortHrs = m => [m >= 60 || !m ? Math.floor(m / 60) + 'h' : '', m % 60 ? m % 60 + 'm' : ''].filter(Boolean).join(' ');
 const hrs = m => String(Math.round(m / 60 * 100) / 100);
 const pad = n => String(n).padStart(2, '0');
 const iso = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
@@ -61,12 +72,12 @@ function invoiceValues(inv, shifts, c, me) {
   const t = totals(shifts, inv.gst), ds = shifts.map(s => s.date).sort();
   return {
     invoice_no: inv.no, invoice_date: dmy(inv.date), due_date: dmy(inv.due), period_start: dmy(ds[0]), period_end: dmy(ds.at(-1)),
-    total_hours: hrs(t.mins), subtotal: money(t.sub), gst: money(t.tax), total: money(t.total),
+    total_hours: shortHrs(t.mins), subtotal: money(t.sub), gst: money(t.tax), total: money(t.total),
     company_name: c.name, company_address: c.address, company_abn: c.abn, company_contact: c.contact, company_email: c.email, position: c.position,
     my_name: me.name, my_abn: me.abn, my_address: me.address, my_phone: me.phone, my_email: me.email, bank_name: me.bank, bsb: me.bsb, account_no: me.acc,
   };
 }
-const shiftValues = s => ({ date: dmy(s.date), day: dayName(s.date), start: t12(s.start), end: t12(s.end), break: Number(s.brk) || 0, hours: hrs(workedMins(s)), rate: money(Math.round(s.rate * 100)), amount: money(cents(s)), note: s.note || '' });
+const shiftValues = s => ({ date: dmy(s.date), day: dayName(s.date), start: t12(s.start), end: t12(s.end), break: Number(s.brk) || 0, hours: shortHrs(workedMins(s)), rate: money(Math.round(s.rate * 100)), amount: money(cents(s)), note: s.note || '' });
 
 /* ---------- finding the changing parts of a sample invoice ----------
    rows: [{id, y?, page?, tid?, cells:[{id, text, col, x?, w?, size?}]}] */
@@ -582,7 +593,7 @@ async function fillPdf(bytes, map, inv, shifts, c, me) {
     const vv = n < sheets - 1 ? { ...v, total_hours: '', subtotal: '', gst: '', total: 'next page' } : v;
     const mine = fields.filter(f => f.page === pi), part = shifts.slice(n * per, (n + 1) * per), lines = part.map(s => ({ ...vv, ...shiftValues(s) }));
     lines.forEach((q, i) => { const set = mine.filter(f => isShift(f.text)).map(f => ({ ...f, now: fill(f.text, q) })); for (const f of set) put(f, f.now, i * rowH, [...set, ...still]); });
-    const once = mine.filter(f => !isShift(f.text)).map(f => ({ ...f, now: fill(n < sheets - 1 ? f.text.replace(/(?:A?\$|\b[A-Z]{3}\b\s*\$?)\s*(?=\{(?:subtotal|gst|total)\})/g, '').replace(/(\{total_hours\})\s*(?:hours|hrs)\b/gi, '$1') : f.text, vv) }));
+    const once = mine.filter(f => !isShift(f.text)).map(f => ({ ...f, now: fill(n < sheets - 1 ? f.text.replace(/(?:\b[A-Z]{3}\b\s*)?(?:\$|£|€|Rs)?\s*(?=\{(?:subtotal|gst|total)\})/g, '').replace(/(\{total_hours\})\s*(?:hours|hrs)\b/gi, '$1') : f.text, vv) }));
     for (const f of once) put(f, f.now, 0, [...once, ...still]);
   });
   return pdf.save();
@@ -612,7 +623,7 @@ async function simplePdf(inv, shifts, c, me) {
   for (const s of shifts) {
     if (y < 90) { pg = pdf.addPage([595, 842]); y = 780; head(); }
     const q = shiftValues(s);
-    [q.date, q.start, q.end, q.break + ' min'].forEach((t, i) => T(t, X[i], y)); T(q.hours, X[5], y, { r: 1 }); T('$' + q.rate, X[6], y, { r: 1 }); T('$' + q.amount, RT, y, { r: 1 });
+    [q.date, q.start, q.end, q.break + ' min'].forEach((t, i) => T(t, X[i], y)); T(q.hours, X[5], y, { r: 1 }); T(sym(me) + q.rate, X[6], y, { r: 1 }); T(sym(me) + q.amount, RT, y, { r: 1 });
     if (q.note) { y -= 13; T(q.note, L, y, { z: 9, max: 480 }); }
     y -= 20;
   }
@@ -620,8 +631,8 @@ async function simplePdf(inv, shifts, c, me) {
   rule(y + 8); y -= 10;
   const line = (a, b, o) => { T(a, 380, y, o); T(b, RT, y, { ...o, r: 1 }); y -= 18; };
   line('Total hours', v.total_hours);
-  if (inv.gst) { line('Subtotal', '$' + v.subtotal); line('GST (10%)', '$' + v.gst); }
-  y -= 4; line('Total', '$' + v.total, { b: 1, z: 15 });
+  if (inv.gst) { line('Subtotal', sym(me) + v.subtotal); line('GST (10%)', sym(me) + v.gst); }
+  y -= 4; line('Total', sym(me) + v.total, { b: 1, z: 15 });
   if (me.acc) { y -= 16; T('Pay to', L, y, { b: 1 }); [me.name, me.bank, me.bsb && 'BSB ' + me.bsb, 'Account ' + me.acc].filter(Boolean).forEach((s, i) => T(s, L, y - 16 - i * 14)); }
   return pdf.save();
 }
@@ -642,22 +653,28 @@ async function paidPdf(title, list, me) {
   let sum = 0, all = 0;
   for (const i of list) {
     const t = totals(i.shifts, i.gst); sum += t.total; all += t.mins;
-    room(70); T(i.name, 48, { b: 1, z: 13, max: 380 }); T('$' + money(t.total), 547, { b: 1, z: 13, r: 1 }); y -= 15;
-    T(`${i.no}, paid ${dmy(i.paid)}${i.gst ? ', includes GST $' + money(t.gst) : ''}`, 48); rule(); y -= 22;
+    room(70); T(i.name, 48, { b: 1, z: 13, max: 380 }); T(sym(me) + money(t.total), 547, { b: 1, z: 13, r: 1 }); y -= 15;
+    T(`${i.no}, paid ${dmy(i.paid)}${i.gst ? ', includes GST ' + sym(me) + money(t.gst) : ''}`, 48); rule(); y -= 22;
     for (const s of i.shifts) {
       room(16); const q = shiftValues(s);
-      T(`${q.day} ${q.date}`, 48); T(`${q.start} - ${q.end}`, 140); T(q.note, 262, { max: 130 }); T(q.hours + ' h', 440, { r: 1 }); T('$' + q.amount, 547, { r: 1 }); y -= 16;
+      T(`${q.day} ${q.date}`, 48); T(`${q.start} - ${q.end}`, 140); T(q.note, 262, { max: 130 }); T(q.hours, 440, { r: 1 }); T(sym(me) + q.amount, 547, { r: 1 }); y -= 16;
     }
     y -= 16;
   }
-  room(40); rule(); y -= 26; T(`Total, ${hrs(all)} hours`, 48, { b: 1, z: 15 }); T('$' + money(sum), 547, { b: 1, z: 15, r: 1 });
+  room(40); rule(); y -= 26; T(`Total, ${longHrs(all)}`, 48, { b: 1, z: 15 }); T(sym(me) + money(sum), 547, { b: 1, z: 15, r: 1 });
   return pdf.save();
 }
 
 // Build an invoice file. tpl: {kind, map, bytes} or null for the built-in layout.
+// The chosen money, and hours without a second "hrs" after them. Excel cells that hold numbers keep their number.
+function dress(rows, map, kind, me) {
+  const fix = t => { t = swapMoney(t, me); return kind === 'xlsx' ? t : t.replace(/(\{(?:total_)?hours\})\s*(?:hours|hrs|hr|h)\b\.?/gi, '$1'); }, edits = { ...map.edits };
+  for (const c of rows.flatMap(r => r.cells)) { const was = edits[c.id]; if (was == null && kind === 'xlsx' && /\d/.test(c.text)) continue; const t = fix(was ?? c.text); if (t !== (was ?? c.text)) edits[c.id] = t; }
+  return { ...map, edits, added: (map.added || []).map(a => ({ ...a, text: fix(a.text) })) };
+}
 async function build(tpl, inv, shifts, c, me) {
   if (tpl) {
-    const { rows } = await ({ docx: openDocx, xlsx: openXlsx, pdf: b => openPdf(b, 1) })[tpl.kind](tpl.bytes), map = upgrade(rows, tpl.map, tpl.kind);
+    const { rows } = await ({ docx: openDocx, xlsx: openXlsx, pdf: b => openPdf(b, 1) })[tpl.kind](tpl.bytes), map = dress(rows, upgrade(rows, tpl.map, tpl.kind), tpl.kind, me);
     const used = tokens(rows.filter(r => !map.del[r.id]).flatMap(r => r.cells).map(q => map.edits[q.id] ?? q.text).concat(map.added.map(a => a.text)).join(' '));
     if (used.includes('company_email')) c = splitEmail(c);
     const v = invoiceValues(inv, shifts, c, me), names = { ...FIELDS.Company, ...FIELDS.Me };

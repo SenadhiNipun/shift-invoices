@@ -9,7 +9,7 @@ for (const d of [dlg, cellDlg, addDlg]) { const show = d.showModal; d.showModal 
 let db, downloads, ready = false, view = null, draft = null, out = null, saving = false, seg = 'wait', used = false, ret = null, clean = '', forCo = null, only = '';
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const by = (k, id) => D[k].find(x => x.id === id);
-const $$$ = c => '$' + money(c);
+const $$$ = c => sym(D.me) + money(c);
 const toast = m => {
   $('#toast')?.remove(); const t = document.createElement('div'); t.id = 'toast'; t.setAttribute('role', 'status'); t.textContent = m;
   (cellDlg.open ? cellDlg : dlg.open ? dlg : addDlg.open ? addDlg : document.body).append(t); setTimeout(() => t.remove(), 4500);
@@ -34,7 +34,7 @@ const paidOn = i => i.paidDate || i.date;
 
 /* ---------- lists ---------- */
 const many = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
-const line = s => `<span class="day">${dayName(s.date)}<b>${local(s.date).getDate()}</b>${short(s.date).split(' ')[1]}</span><span class="grow">${t12(s.start)} – ${t12(s.end)}<br><span class="soft">${hrs(workedMins(s))} hours${Number(s.brk) ? `<br>${Number(s.brk)} min interval` : ''}${s.note ? '<br>' + esc(s.note) : ''}</span></span><span class="num">${$$$(cents(s))}</span>`;
+const line = s => `<span class="day">${dayName(s.date)}<b>${local(s.date).getDate()}</b>${short(s.date).split(' ')[1]}</span><span class="grow">${t12(s.start)} – ${t12(s.end)}<br><span class="soft">${longHrs(workedMins(s))}${Number(s.brk) ? `<br>${Number(s.brk)} min interval` : ''}${s.note ? '<br>' + esc(s.note) : ''}</span></span><span class="num">${$$$(cents(s))}</span>`;
 const sumOf = l => l.reduce((a, i) => a + totals(invShifts(i), i.gst).total, 0);
 // Money page: show one company, or all of them when only is empty.
 const coKey = i => by('companies', i.companyId) ? i.companyId : 'gone', shown = i => !only || coKey(i) === only;
@@ -43,7 +43,7 @@ const coName = i => by('companies', i.companyId)?.name || 'Deleted company';
 function card(i) {
   const l = invShifts(i), t = totals(l, i.gst), more = unbilled(i.companyId), late = i.due < today();
   return `<div class="card"><div class="top"><h3>${esc(coName(i))}</h3><span class="num big">${$$$(t.total)}</span></div>
-    <p class="soft">${esc(i.no)}, ${many(l.length, 'shift')}, ${hrs(t.mins)} hours</p><p class="tag ${late ? 'late' : ''}">${late ? 'Late. It was due ' + dmy(i.due) : 'Should be paid by ' + dmy(i.due)}</p>
+    <p class="soft">${esc(i.no)}, ${many(l.length, 'shift')}, ${longHrs(t.mins)}</p><p class="tag ${late ? 'late' : ''}">${late ? 'Late. It was due ' + dmy(i.due) : 'Should be paid by ' + dmy(i.due)}</p>
     <div class="btns two"><button class="go" data-a="open:pay:${i.id}">I got paid</button><button data-a="open:view:${i.id}">Open invoice</button></div>
     ${more.length ? `<button class="wide" data-a="addto:${i.id}">Add ${many(more.length, 'new shift')} to it</button>` : ''}<details><summary>Shifts and changes</summary>${l.map(s => `<button class="row" data-a="open:shift:${s.id}">${line(s)}</button>`).join('')}<div class="btns two"><button data-a="open:editinv:${i.id}">Edit invoice</button><button class="del" data-a="delinv:${i.id}" data-sure="Delete? Tap again">Delete invoice</button></div></details></div>`;
 }
@@ -69,10 +69,10 @@ function render() {
   const cos = [...new Map(D.invoices.map(i => [coKey(i), coName(i)]))].sort((a, z) => a[1].localeCompare(z[1]));
   if (only && !cos.some(([k]) => k === only)) only = '';
   moneyList(un.filter(s => !only || s.companyId === only), wait.filter(shown), paid.filter(shown), cos);
-  $('#l-companies').innerHTML = D.companies.map(c => `<button class="row" data-a="open:co:${c.id}"><span class="dot" aria-hidden="true">${esc([...c.name][0] || '')}</span><span class="grow"><b>${esc(c.name)}</b><br><span class="soft">$${money(Math.round(c.rate * 100))} an hour, ${by('templates', c.tpl) ? 'own invoice file' : 'simple invoice'}</span></span>${ICON.next}</button>`).join('');
+  $('#l-companies').innerHTML = D.companies.map(c => `<button class="row" data-a="open:co:${c.id}"><span class="dot" aria-hidden="true">${esc([...c.name][0] || '')}</span><span class="grow"><b>${esc(c.name)}</b><br><span class="soft">${$$$(Math.round(c.rate * 100))} an hour, ${by('templates', c.tpl) ? 'own invoice file' : 'simple invoice'}</span></span>${ICON.next}</button>`).join('');
   const loose = D.templates.filter(t => !D.companies.some(c => c.tpl === t.id)); $('#t-loose').hidden = !loose.length; $('#co-none').hidden = D.companies.length > 0;
   $('#l-templates').innerHTML = loose.map(t => `<button class="row" data-a="open:template:${t.id}"><span class="grow"><b>${esc(t.name)}</b><br><span class="soft">${KIND[t.kind]}, no company uses it</span>${stale(t.map) ? '<br><span class="tag">Check and save</span>' : ''}</span>${ICON.next}</button>`).join('');
-  const m = D.me, info = [['ABN', m.abn], ['Address', m.address], ['Phone', m.phone], ['Email', m.email], ['Bank', m.bank], ['BSB', m.bsb], ['Account number', m.acc]];
+  const m = D.me, info = [['Currency', `${MONEY[curOf(m)][0]} (${sym(m).trim()})`], ['ABN', m.abn], ['Address', m.address], ['Phone', m.phone], ['Email', m.email], ['Bank', m.bank], ['BSB', m.bsb], ['Account number', m.acc]];
   $('#l-me').innerHTML = m.name ? `<h3 class="who">${esc(m.name)}</h3><dl>${info.map(([k, v]) => `<div><dt>${k}</dt><dd class="${v ? '' : 'soft'}">${v ? esc(v) : 'Not added'}</dd></div>`).join('')}</dl>` : '<p>Add your name, ABN and bank account once. The app puts them on every invoice.</p>';
   $('#mebtn').textContent = m.name ? 'Edit my details' : 'Add my details'; $('#mebtn').className = m.name ? 'wide' : 'go wide';
   if (view?.name === 'co' && dlg.open) { const y = dlg.scrollTop; open('co', view.id); dlg.scrollTop = y; }
@@ -103,7 +103,7 @@ const shiftForm = (p, s = {}) => `<b class="q">Where did you work?</b><div class
   <b class="q">Which day?</b><div class="days" id="${p}-days"></div>${inp(p, 'date', 'Another date', s.date || today(), 'type="date" required')}
   <b class="q">What time?</b><div class="g2 times">${inp(p, 'start', 'Start', s.start, 'type="time" required')}${inp(p, 'end', 'End', s.end, 'type="time" required')}</div>
   <b class="q">Interval minutes, not paid</b><div class="chips brk">${[0, 15, 30, 45, 60].map(n => `<button type="button" data-a="brk:${p}:${n}">${n || 'None'}</button>`).join('')}</div>${inp(p, 'brk', 'Other minutes', s.brk ?? 0, 'type="number" inputmode="numeric" min="0" step="1"')}
-  <div class="g2">${inp(p, 'rate', 'Pay per hour ($)', s.rate, NUMF + ' required')}${inp(p, 'note', 'Site or note', s.note)}</div>`;
+  <div class="g2">${inp(p, 'rate', 'Pay per hour', s.rate, NUMF + ' required')}${inp(p, 'note', 'Site or note', s.note)}</div>`;
 // Show which company, day and interval buttons match the fields.
 function marks(p) {
   if (!$(`#${p}-days`)) return;
@@ -121,7 +121,7 @@ function prefill(p, times = true) {
 }
 function calc(p = 'm') {
   const f = $(p === 'm' ? '#addshift' : '#df'), s = data(f), good = s.start && s.end, m = good ? workedMins(s) : 0, long = m > 840;
-  $(p === 'm' ? '#calc' : '#e-calc').innerHTML = good && m <= 0 ? '<span>The interval is longer than the shift</span>' : good ? `<span>${hrs(m)} hours${long ? '<br><b>That is a long shift. Is the end time right?</b>' : mins(s.end) < mins(s.start) ? ', ends next day' : ''}</span><span class="num big">${$$$(cents(s))}</span>` : '<span>Choose the times to see your pay</span>';
+  $(p === 'm' ? '#calc' : '#e-calc').innerHTML = good && m <= 0 ? '<span>The interval is longer than the shift</span>' : good ? `<span>${longHrs(m)}${long ? '<br><b>That is a long shift. Is the end time right?</b>' : mins(s.end) < mins(s.start) ? ', ends next day' : ''}</span><span class="num big">${$$$(cents(s))}</span>` : '<span>Choose the times to see your pay</span>';
 }
 function shiftBody(f, self) {
   const s = data(f); s.brk = Number(s.brk) || 0; s.rate = Number(s.rate);
@@ -132,7 +132,7 @@ function shiftBody(f, self) {
   return s;
 }
 
-const meForm = m => inp('me', 'name', 'Full name', m.name, 'autocomplete="name"') + inp('me', 'abn', 'ABN', m.abn, 'inputmode="numeric"') + area('me', 'address', 'Address', m.address) + `<div class="g2">${inp('me', 'phone', 'Phone', m.phone, 'type="tel"')}${inp('me', 'email', 'Email', m.email, 'type="email"')}</div>` + inp('me', 'bank', 'Bank', m.bank) + `<div class="g2">${inp('me', 'bsb', 'BSB', m.bsb, 'inputmode="numeric"')}${inp('me', 'acc', 'Account number', m.acc, 'inputmode="numeric"')}</div>`;
+const meForm = m => `<label>Currency<select id="me-cur" name="cur">${Object.entries(MONEY).map(([k, [n, s]]) => `<option value="${k}" ${k === curOf(m) ? 'selected' : ''}>${n} (${s.trim()})</option>`).join('')}</select></label>` + inp('me', 'name', 'Full name', m.name, 'autocomplete="name"') + inp('me', 'abn', 'ABN', m.abn, 'inputmode="numeric"') + area('me', 'address', 'Address', m.address) + `<div class="g2">${inp('me', 'phone', 'Phone', m.phone, 'type="tel"')}${inp('me', 'email', 'Email', m.email, 'type="email"')}</div>` + inp('me', 'bank', 'Bank', m.bank) + `<div class="g2">${inp('me', 'bsb', 'BSB', m.bsb, 'inputmode="numeric"')}${inp('me', 'acc', 'Account number', m.acc, 'inputmode="numeric"')}</div>`;
 /* ---------- backup: every record in one file ---------- */
 const PLACE = /^(companies|templates|tplfiles|shifts|invoices|settings)\/[\w-]+$/;
 async function backup() {
@@ -246,7 +246,7 @@ function coPage(id) {
     <h2>Invoice file</h2>${t ? `<div class="card"><div class="file"><span class="dot" aria-hidden="true">${KIND[t.kind]}</span><span class="grow"><b>${esc(t.name)}</b><br><span class="soft">${stale(t.map) ? 'Check it and save it once' : 'Every invoice for this company uses it'}</span></span></div><button class="wide" data-a="open:template:${t.id}">See or fix it</button></div>${upBtn(id, 'Use a different file', 'Word, Excel or PDF')}`
       : `<p>Does this company have its own invoice? Add it and the app fills it in for you.</p>${upBtn(id, 'Add their invoice file', 'Word, Excel or PDF')}<button class="wide" data-a="open:sample:${id}">No file? See the simple invoice</button>`}
     ${other.length ? `<label>Or choose a file you already added<select id="co-tpl"><option value="">${t ? 'Keep this one' : 'Simple invoice'}</option>${other.map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('')}${t ? '<option value="none">Simple invoice</option>' : ''}</select></label>` : t ? `<button class="wide" data-a="plain:${id}" data-sure="Stop using this file? Tap again">Use the simple invoice instead</button>` : ''}
-    <h2>Company details</h2><div class="card list"><button class="row" data-a="open:company:${id}"><span class="grow"><b>$${money(Math.round(c.rate * 100))} an hour</b><br><span class="soft">${[c.sat && `Saturday $${money(Math.round(c.sat * 100))}`, c.sun && `Sunday $${money(Math.round(c.sun * 100))}`, `${Number(c.terms) || 0} days to pay`, c.address ? '' : 'no address yet'].filter(Boolean).join(', ')}</span></span>${ICON.next}</button></div>
+    <h2>Company details</h2><div class="card list"><button class="row" data-a="open:company:${id}"><span class="grow"><b>${$$$(Math.round(c.rate * 100))} an hour</b><br><span class="soft">${[c.sat && `Saturday ${$$$(Math.round(c.sat * 100))}`, c.sun && `Sunday ${$$$(Math.round(c.sun * 100))}`, `${Number(c.terms) || 0} days to pay`, c.address ? '' : 'no address yet'].filter(Boolean).join(', ')}</span></span>${ICON.next}</button></div>
     <h2>Invoices</h2>${inv.length ? `<div class="card list">${inv.map(i => `<button class="row" data-a="open:view:${i.id}"><span class="grow"><b>${esc(i.no)}</b><br><span class="soft">${i.status === 'paid' ? 'Paid on ' + dmy(i.paidDate) : i.due < today() ? 'Late, was due ' + dmy(i.due) : 'Waiting, due ' + dmy(i.due)}</span></span><span class="num">${$$$(sumOf([i]))}</span>${ICON.next}</button>`).join('')}</div>` : '<p>No invoices yet.</p>'}`;
   if (!dlg.open) dlg.showModal();
 }
@@ -528,7 +528,7 @@ document.addEventListener('submit', async e => {
     if (e.target.id === 'addshift') {
       const s = { id: newId(), ...shiftBody(e.target) }; await save('shifts', s);
       used = true; if (more) { $('#m-note').value = ''; used = false; } else { addDlg.close(); location.hash = 'shifts'; }
-      toast(`Saved ${hrs(workedMins(s))} hours, ${$$$(cents(s))}.`);
+      toast(`Saved ${longHrs(workedMins(s))}, ${$$$(cents(s))}.`);
     } else if (e.target.id === 'df') { const then = await view.submit(e.target); if (typeof then === 'function') then(); else leave(); }
   } catch (x) { console.error(x); oops(x); } finally { saving = false; }
 });

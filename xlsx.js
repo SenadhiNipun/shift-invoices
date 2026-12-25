@@ -164,14 +164,27 @@ async function insertRows(x, at, k) {
     zip.file(r.path, new XMLSerializer().serializeToString(d));
   }
 }
+// Number formats such as $#,##0.00 carry the money sign, so they change with the chosen money.
+function moneyFormats(st, me) {
+  const s = sym(me), q = t => '"' + t + '"', fix = f => f.replace(/[_*\\][^$]|[_*]\$|\[\$([^\]-]+)[^\]]*\]|"([^"]*)"|\[[^\]]*\]|\\\$|[$£€]/g, (m, a, lit) => a ? (a === s ? m : q(swapMoney(a, me) === a ? a : /^[A-Z]{3}$/.test(a.trim()) ? curOf(me) + ' ' : s)) : lit != null ? (swapMoney(lit, me) === lit ? m : q(swapMoney(lit, me).trimEnd() + (/\s$/.test(lit) || /Rs$/.test(swapMoney(lit, me)) ? ' ' : ''))) : /^\\?[$£€]$/.test(m) ? (s === m ? m : q(s)) : m);
+  for (const n of deep(st, 'numFmt')) { const f = n.getAttribute('formatCode'), t = fix(f); if (t !== f) n.setAttribute('formatCode', t); }
+  if (s === '$') return;
+  const root = st.documentElement, ns = root.namespaceURI, made = {}; let list = kid(root, 'numFmts');
+  for (const xf of kids(kid(root, 'cellXfs'), 'xf')) {
+    const id = xf.getAttribute('numFmtId'); if (!['5', '6', '7', '8', '42', '44'].includes(id)) continue;
+    if (!list) { list = st.createElementNS(ns, 'numFmts'); root.prepend(list); }
+    if (!made[id]) { made[id] = String(Math.max(200, ...kids(list, 'numFmt').map(n => Number(n.getAttribute('numFmtId')) + 1))); const n = st.createElementNS(ns, 'numFmt'); n.setAttribute('numFmtId', made[id]); n.setAttribute('formatCode', fix(BUILTIN[id])); list.append(n); list.setAttribute('count', kids(list, 'numFmt').length); }
+    xf.setAttribute('numFmtId', made[id]); xf.setAttribute('applyNumberFormat', '1');
+  }
+}
 async function fillXlsx(bytes, map, inv, shifts, c, me) {
-  const x = await openXlsx(bytes), v = invoiceValues(inv, shifts, c, me), t = totals(shifts, inv.gst), ds = shifts.map(s => s.date).sort();
+  const x = await openXlsx(bytes), t = totals(shifts, inv.gst), v = { ...invoiceValues(inv, shifts, c, me), total_hours: hrs(t.mins) }, ds = shifts.map(s => s.date).sort();
   const day = iso => { const [y, m, d] = iso.split('-').map(Number); return (Date.UTC(y, m - 1, d) - Date.UTC(1899, 11, 30)) / 864e5 - (x.d1904 ? 1462 : 0); };
   const raw = { invoice_date: { d: inv.date }, due_date: { d: inv.due }, period_start: { d: ds[0] }, period_end: { d: ds.at(-1) }, total_hours: { m: t.mins }, subtotal: { n: t.sub / 100 }, gst: { n: t.tax / 100 }, total: { n: t.total / 100 } };
   const rawShift = s => ({ date: { d: s.date }, start: { t: mins(s.start) }, end: { t: mins(s.end) }, hours: { m: workedMins(s) }, break: { b: Number(s.brk) || 0 }, rate: { n: Number(s.rate) }, amount: { n: cents(s) / 100 } });
   // Put real numbers and dates into cells made for them, so Excel sums and formats still work.
   const value = (text, from, k, vals, raws) => {
-    const m = /^[^\w{]*\{\{?\s*(\w+)\s*\}?\}[^\w]*$/.exec(text), r = m && raws[m[1]], typed = from.num != null || from.formula;
+    const m = /^(?:[^\w{]|Rs\b|[A-Z]{3}\b)*\{\{?\s*(\w+)\s*\}?\}[^\w]*$/.exec(text), r = m && raws[m[1]], typed = from.num != null || from.formula;
     if (r) {
       if (r.d && k === 'date') return day(r.d);
       if (r.t != null && (k === 'time' || k === 'dur')) return r.t / 1440;
@@ -213,7 +226,7 @@ async function fillXlsx(bytes, map, inv, shifts, c, me) {
       }
     }
     shifts.forEach((s, i) => {
-      const row = x.row(r.n + i), sv = shiftValues(s);
+      const row = x.row(r.n + i), sv = { ...shiftValues(s), hours: hrs(workedMins(s)) }; // a number, so the sheet's own sums still work
       for (const k of src) {
         if (!k.text && !k.f) continue;
         const el = getCell(x, row, k.col, k.s);
@@ -239,6 +252,7 @@ async function fillXlsx(bytes, map, inv, shifts, c, me) {
       q.old = more = true; pts.push(cellAt(q.el.getAttribute('r'))); kids(q.el, 'v').forEach(n => n.remove()); q.el.removeAttribute('t'); blanks++;
     }
   }
+  if (x.st) moneyFormats(x.st, me);
   fitCells(x, touched);
   const ser = new XMLSerializer(), { zip, wb } = x;
   if (x.st) zip.file('xl/styles.xml', ser.serializeToString(x.st));
