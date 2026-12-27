@@ -75,6 +75,7 @@ function render() {
   const m = D.me, info = [['Currency', `${MONEY[curOf(m)][0]} (${sym(m).trim()})`], ['ABN', m.abn], ['Address', m.address], ['Phone', m.phone], ['Email', m.email], ['Bank', m.bank], ['BSB', m.bsb], ['Account number', m.acc]];
   $('#l-me').innerHTML = m.name ? `<h3 class="who">${esc(m.name)}</h3><dl>${info.map(([k, v]) => `<div><dt>${k}</dt><dd class="${v ? '' : 'soft'}">${v ? esc(v) : 'Not added'}</dd></div>`).join('')}</dl>` : '<p>Add your name, ABN and bank account once. The app puts them on every invoice.</p>';
   $('#mebtn').textContent = m.name ? 'Edit my details' : 'Add my details'; $('#mebtn').className = m.name ? 'wide' : 'go wide';
+  if (!$('#route').hidden) $('h1').textContent = hello();
   if (view?.name === 'co' && dlg.open) { const y = dlg.scrollTop; open('co', view.id); dlg.scrollTop = y; }
 }
 // The Money page: company buttons, the Waiting and Paid totals, then the invoices.
@@ -86,10 +87,11 @@ function moneyList(un, wait, paid, cos) {
       : weeks.map(w => { const l = paid.filter(i => weekOf(paidOn(i)) === w); return `<div class="week"><div class="top"><h2>${weekName(w)}</h2><span class="num big">${$$$(sumOf(l))}</span></div>${weekName(w) === range(w) ? '' : `<p class="soft">${range(w)}</p>`}<div class="card list">${l.map(got).join('')}</div>${downloads ? `<button class="wide" data-a="paidpdf:${w}">Save this week as PDF</button>` : ''}</div>`; }).join('') + (weeks.length > 1 && downloads ? '<button class="wide" data-a="paidpdf:all">Save everything paid as one PDF</button>' : '') || (only ? `<p class="none">No paid invoices for ${esc(cos.find(([k]) => k === only)[1])} yet.</p>` : '') || '<p class="none">Nothing here yet. When money arrives, tap I got paid on the invoice. It moves here with its shifts.</p>');
   $('#l-invoices').querySelectorAll('details').forEach(e => { e.dataset.i = e.querySelector('[data-a^="open:view"],[data-a^="open:editinv"]').dataset.a; if (open1.has(e.dataset.i)) e.open = true; });
 }
+const hello = () => D.me.name ? `G’day, ${D.me.name.trim().split(/\s+/)[0]}` : 'G’day';
 function tab() {
   const t = ['shifts', 'invoices', 'setup', 'about-me'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'shifts';
   for (const k of ['shifts', 'invoices', 'setup', 'about-me']) $('#t-' + k).hidden = !ready || k !== t;
-  $('#route').hidden = t !== 'shifts'; $('h1').textContent = { shifts: 'Shift invoices', invoices: 'Money', setup: 'Companies', 'about-me': 'My details' }[t];
+  $('#route').hidden = t !== 'shifts'; $('h1').textContent = { shifts: hello(), invoices: 'Money', setup: 'Companies', 'about-me': 'My details' }[t];
   document.querySelectorAll('nav a').forEach(a => a.hash === '#' + t ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
 }
 addEventListener('hashchange', () => { tab(); scrollTo(0, 0); });
