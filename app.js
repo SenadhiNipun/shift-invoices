@@ -262,7 +262,7 @@ function closeAll() { cellDlg.close(); dlg.close(); addDlg.close(); dlg.innerHTM
 // Close what is open. A screen that was opened from a company goes back to that company.
 function leave() { const to = ret; if (!to) return closeAll(); cellDlg.close(); draft = out = ret = null; open('co', to); }
 // What is typed on the open screen, to notice changes that are not saved yet.
-const typed = () => draft ? JSON.stringify([draft.map.edits, draft.map.del, draft.map.added, draft.map.opt, readMe(), $('#t-co')?.value]) : /^(shift|company|me|editinv|feedback)$/.test(view?.name) && $('#df') ? JSON.stringify([...new FormData($('#df'))]) : '';
+const typed = () => draft ? JSON.stringify([draft.map.edits, draft.map.del, draft.map.added, draft.map.opt, draft.map.ok, readMe(), $('#t-co')?.value]) : /^(shift|company|me|editinv|feedback)$/.test(view?.name) && $('#df') ? JSON.stringify([...new FormData($('#df'))]) : '';
 let warned = 0;
 function tryLeave() {
   if (dlg.open && clean !== typed() && Date.now() - warned > 4500) { warned = Date.now(); return toast('Not saved yet. Tap back again to leave without saving.'); }
@@ -301,13 +301,16 @@ async function tplFor(t) {
   return { ...t, bytes: files.get(t.id) };
 }
 const parse = t => ({ docx: openDocx, xlsx: openXlsx, pdf: openPdf })[t.kind](t.bytes);
+const SCAN = 'This is a photo or a scan, so the app cannot change the words in it. Ask for the Word, Excel or original PDF file.';
 async function upload(f, co) {
   if (!f) return;
   const kind = /\.docx$/i.test(f.name) ? 'docx' : /\.xlsx$/i.test(f.name) ? 'xlsx' : /\.pdf$/i.test(f.name) ? 'pdf' : null;
+  if (/\.(jpe?g|png|heic|heif|webp|gif|tiff?)$/i.test(f.name)) throw new Error(SCAN);
   if (!kind) throw new Error(/\.doc$/i.test(f.name) ? 'This is an old Word file. Save it as .docx first.' : /\.(xls|xlsm|xlsb|csv|numbers)$/i.test(f.name) ? 'Save this sheet as .xlsx first, then upload it.' : 'Choose a .docx, .xlsx or .pdf file.');
   if (f.size > 6e6) throw new Error('This file is over 6 MB. Choose a smaller one.');
   toast('Reading your file…');
   const bytes = new Uint8Array(await f.arrayBuffer()), p = await parse({ kind, bytes });
+  if (!readable(p.rows)) throw new Error(kind === 'pdf' ? SCAN : 'The app found almost no words in this file. Choose an invoice with typed words in it.');
   const s = b64(bytes), n = Math.ceil(s.length / 180000), t = { id: newId(), name: f.name.replace(/\.\w+$/, ''), kind, n, map: autoMap(p.rows, kind, kind === 'pdf' && p.pages.map(ruledLines)), at: Date.now() };
   for (let i = 0; i < n; i++) await db.doc(`tplfiles/${t.id}-${i}`).set({ d: s.slice(i * 180000, (i + 1) * 180000) });
   await save('templates', t);
@@ -336,6 +339,7 @@ async function editTemplate(id, kept) {
   draft.map = upgrade(p.rows, draft.map, t.kind);
   dlg.innerHTML = bar('Check your invoice') + `<label>Which company is this for?<select id="t-co"><option value="">${D.companies.length ? 'Choose later' : 'Add a company first'}</option>${D.companies.map(c => `<option value="${esc(c.id)}" ${mineCo?.id === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
     <details id="mine" ${tokens(Object.values(draft.map.edits).join(' ')).some(k => FIELDS.Me[k] && !invoiceValues({}, [], {}, D.me)[k]) ? 'open' : ''}><summary>My details</summary>${meForm({ ...D.me, ...kept?.me })}</details>
+    <div id="check"></div>
     <div id="look"><p>This is your invoice with three example shifts. Does it look right?</p><p id="left2"></p><div id="prev" class="pages"></div></div>
     <div id="fix"><p>The coloured parts change on every invoice. Tap any part to fix it. ${t.kind === 'pdf' ? 'Tap an empty spot to add a new part.' : ''}</p>
     <b class="q">Put my details on it</b><p class="soft" id="has"></p>
@@ -375,7 +379,7 @@ function drawEd() {
   const has = tokens(Object.entries(map.edits).filter(([id]) => !gone.has(id)).map(e => e[1]).concat(map.added.map(a => a.text)).join(' '));
   const on = Object.entries(FIELDS.Me).filter(([k]) => has.includes(k)).map(e => e[1]);
   $('#has').textContent = on.length ? 'Already on it: ' + on.join(', ') + '.' : 'Choose what to add, then tap the place below.';
-  const rest = leftovers(p.rows, map), warn = new Set(rest.map(c => c.id));
+  const rest = leftovers(p.rows, map), warn = new Set([...rest.map(c => c.id), ...drawCheck().pay.map(q => q.id)]);
   $('#left').textContent = rest.length ? `Still sample text: ${[...new Set(rest.map(c => c.text.trim()))].join(', ')}. Tap ${rest.length === 1 ? 'it' : 'each one'} above to change or remove it.` : '';
   $('#left2').textContent = rest.length ? `Some words from your old invoice are still here: ${[...new Set(rest.map(c => c.text.trim()))].join(', ')}. Tap Fix something to change them.` : '';
   $('#placing').hidden = !draft.place;
@@ -393,6 +397,16 @@ function drawEd() {
     el.insertAdjacentHTML('beforeend', p.rows.filter(r => r.page === i).flatMap(r => r.cells.map(c => { const e = map.edits[c.id], on = e != null && e !== c.text; return box(c, on ? nice(e) : '', map.del[r.id] ? 'del' : warn.has(c.id) ? 'warn' : on ? 'on' : ''); })).join('') + map.added.filter(a => a.page === i).map(a => box(a, nice(a.text) || '…', 'on')).join(''));
   });
   if (pos) $('.zoom').scrollTo(...pos);
+}
+const listed = pay => [...new Set(pay.map(p => `${p.label} ${p.v}`))].join(', ');
+const OLD_WORK = k => [k.noLine ? `The app did not find the lines for your shifts${k.hours.length ? `, so “${k.hours.join('”, “')}” will stay the same on every invoice` : ''}.` : '', k.noTotal ? 'The app did not find the total, so an old amount may stay on every invoice.' : ''].filter(Boolean).join(' ');
+function drawCheck() {
+  const k = concerns(draft.p.rows, draft.map, readMe(), by('companies', $('#t-co').value)), work = OLD_WORK(k);
+  const html = (k.pay.length || k.noName ? `<div class="alert"><b>Is this your invoice?</b>${k.pay.length ? `<p>These are in the file, but not in My details: <b>${esc(listed(k.pay))}</b>. If they belong to someone else, that person could get your money.</p>` : ''}${k.noName ? `<p>Your name, ${esc(readMe().name)}, is not on it. If you see another name, tap Fix something, tap that name and choose My name. Check the address and phone too.</p>` : ''}<div class="btns">${k.pay.length ? '<button data-a="usemine">Use my details</button>' : ''}<button data-a="okcheck:pay">${k.pay.length ? 'They are mine' : 'It is right'}</button></div></div>` : '')
+    + (work ? `<div class="alert"><b>Old hours or money can stay</b><p>${esc(work)} Tap Fix something, tap the old number and choose ${[k.noLine && 'Total hours', k.noTotal && 'Total'].filter(Boolean).join(' or ')}.</p><div class="btns"><button data-a="okcheck:work">It is right</button></div></div>` : '');
+  if ($('#check').innerHTML !== html) $('#check').innerHTML = html;
+  const go = $('[data-a=savetpl]'); if (html) go.dataset.sure = 'Not checked. Save anyway?'; else delete go.dataset.sure;
+  return k;
 }
 const findCell = id => { for (const r of draft.p.rows) { const c = r.cells.find(c => c.id === id); if (c) return { r, c }; } const a = draft.map.added.find(a => a.id === id); return a && { a, c: a }; };
 function editCell(id) {
@@ -432,11 +446,14 @@ async function viewInvoice(id) {
   if (view?.id !== id) return;
   out = { ...r, name: `${i.no} ${c.name}`.replace(/[^\w\- ]+/g, '-') };
   $('#busy').remove();
+  const bad = r.check, work = bad && OLD_WORK(bad);
   $('#acts').innerHTML = downloads ? `${i.status === 'paid' ? '' : '<p>Send this to the company. When the money arrives, tap I got paid.</p>'}<button class="go wide" data-a="dl:pdf">Save or send PDF</button><div class="btns two">${r.word ? '<button data-a="dl:word">Save or send Word</button>' : ''}${r.excel ? '<button data-a="dl:excel">Save or send Excel</button>' : ''}${i.status === 'paid' ? '' : `<button data-a="open:pay:${id}">I got paid</button>`}</div>${note(r)}` : '<p>Saving files is not available in this view. Open the page in your browser or update the Claude app.</p>';
   if (tp && stale(tp.map)) $('#acts').insertAdjacentHTML('beforeend', '<p><b>Check this template first:</b> the app now finds more parts of it. Open the company, check the file and save.</p>');
   if (i.gst && !r.gst) $('#acts').insertAdjacentHTML('beforeend', '<p><b>No GST line:</b> the total includes GST, but this template does not show it. Open the company, tap See or fix it, and add the GST field.</p>');
   if (r.gaps.length) $('#acts').insertAdjacentHTML('beforeend', `<p><b>Empty on this invoice:</b> ${r.gaps.map(esc).join(', ')}. Add ${r.gaps.length === 1 ? 'it' : 'them'} under Companies or My details.</p>`);
   if (r.rest.length) $('#acts').insertAdjacentHTML('beforeend', `<p><b>Still sample text:</b> ${r.rest.map(esc).join(', ')}. Open the company, tap See or fix it, then tap those words.</p>`);
+  if (work) $('#acts').insertAdjacentHTML('afterbegin', `<div class="alert"><b>Check the hours and total</b><p>${esc(work)} Open the company and tap See or fix it.</p></div>`);
+  if (bad && (bad.pay.length || bad.noName)) $('#acts').insertAdjacentHTML('afterbegin', `<div class="alert"><b>Check who gets paid</b><p>${bad.pay.length ? `${esc(listed(bad.pay))} ${bad.pay.length === 1 ? 'is' : 'are'} on this invoice, but not in My details. ` : ''}${bad.noName ? `Your name, ${esc(D.me.name)}, is not on it. ` : ''}Do not send it until you check. Open the company and tap See or fix it.</p></div>`);
   show($('#prev'), r.pages);
 }
 
@@ -483,6 +500,17 @@ const ACT = {
   reset() { const { c } = findCell(draft.cell); $('#x-text').value = c.text; doneCell(); },
   delrow() { const { r } = findCell(draft.cell); storeCell(); draft.map.del[r.id] ? delete draft.map.del[r.id] : draft.map.del[r.id] = 1; draft.cell = null; cellDlg.close(); drawEd(); },
   rmadd() { draft.map.added = draft.map.added.filter(a => a.id !== draft.cell); draft.cell = null; cellDlg.close(); drawEd(); },
+  usemine() {
+    const me = readMe(), co = by('companies', $('#t-co').value), miss = concerns(draft.p.rows, draft.map, me, co).pay.filter(p => !me[p.my]);
+    const n = useMine(draft.p.rows, draft.map, me, co); drawEd(); if (!draft.fix && n) ACT.trytpl().catch(oops);
+    if (miss.length) { $('#mine').open = true; $('#me-' + miss[0].my).focus(); return toast(`Type your ${miss[0].label} in My details, then tap Use my details again.`); }
+    toast(n ? 'Your details are on it now. Check the invoice.' : 'Tap Fix something to change them.');
+  },
+  okcheck(what) {
+    const me = readMe(), k = concerns(draft.p.rows, draft.map, me, by('companies', $('#t-co').value));
+    draft.map.ok = [...new Set([...(draft.map.ok || []), ...(what === 'pay' ? [...k.pay.map(p => p.key + ':' + digits(p.v)), ...(k.noName ? ['name:' + me.name.trim().toLowerCase()] : [])] : [k.noLine && 'lines', k.noTotal && 'total'].filter(Boolean))])];
+    drawCheck(); drawEd();
+  },
   again() { readTpl(); draft.map = autoMap(draft.p.rows, draft.t.kind, draft.ruled); if ($('#t-rowH')) { $('#t-rowH').value = draft.map.rowH || 18; $('#t-maxRows').value = draft.map.maxRows || 5; } drawEd(); toast('Done. Check the coloured parts.'); },
   async trytpl() {
     readTpl(); if (draft.fix) { mode(false); dlg.scrollTop = 0; } const turn = draft.turn = (draft.turn || 0) + 1;
@@ -547,6 +575,7 @@ document.addEventListener('change', async e => {
 });
 $('#addshift').addEventListener('input', () => calc());
 dlg.addEventListener('input', () => { if (view?.name === 'shift') calc('e'); });
+dlg.addEventListener('change', e => { if (draft && $('#check') && e.target.closest('#mine, #t-co')) drawEd(); });
 // A field the browser refuses may sit in a closed part of the form: open it.
 document.addEventListener('invalid', e => { const d = e.target.closest('details'); if (d) d.open = true; again = false; }, true);
 

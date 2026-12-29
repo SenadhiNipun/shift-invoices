@@ -179,6 +179,60 @@ function findMine(rows, edits, del, kind) {
   return out;
 }
 
+/* ---------- what could still be wrong: someone else's details, or old hours and totals ---------- */
+const digits = t => String(t ?? '').replace(/\D/g, '').replace(/^0+/, '');
+const PAID_TO = [
+  ['my_abn', 'ABN', 'abn', /\ba\.?b\.?n\b[^\d{]{0,12}/, /(\d(?:[\s-]?\d){10})(?!\d)/],
+  ['bsb', 'BSB', 'bsb', /\bbsb\b[^\d{]{0,15}/, /(\d{2,3}[\s–-]?\d{3})(?!\d)/],
+  ['account_no', 'Account no.', 'acc', /\b(?:account|acct|acc|a\/c)\b\.?(?:\s*(?:no|number|num)\b|\s*#)?\.?\s*[:#–-]?\s*/, /(?:\d{3}[\s–-]\d{3}[\s\/]+)?(\d[\d\s-]{2,14}\d)/],
+  ['bank_name', 'Bank', 'bank', /^\s*bank(?:\s+name)?\s*[:–-]\s*/, /([^\s\d{][^{\n]*)/],
+  ['my_name', 'Account name', 'name', /^\s*(?:(?:bank\s+)?(?:account|acct|acc)\s+(?:holder|name)|payee)(?:\s+name)?\s*[:–-]\s*/, /([^\s\d{][^{\n]*)/],
+];
+const TO = /^\s*(?:bill(?:ed)?\s*to|invoice\s*to|to|client|customer)\b/i, FROM = /^\s*(?:from|contractor|supplier|payee|my\s+details|pay\s*to)\b/i;
+// Places in the file that hold a fixed ABN, BSB, account number, bank or account name.
+function payPlaces(rows, map) {
+  const text = c => map.edits[c.id] ?? c.text, out = [], live = rows.filter(r => !map.del[r.id]);
+  live.forEach((r, ri) => r.cells.forEach((c, ci) => {
+    for (const [key, label, my, lab, val] of PAID_TO) {
+      const t = text(c), m = new RegExp(lab.source + val.source, 'i').exec(t);
+      let at = m && { c, a: m.index + m[0].lastIndexOf(m[1]), v: m[1] };
+      if (!at && new RegExp(lab.source + '$', 'i').test(t.trim() + (/name|bank_/.test(key) && !/[:–-]\s*$/.test(t) ? ':' : ''))) {
+        const under = live[ri + 1], near1 = [r.cells.slice(ci + 1).find(x => text(x).trim()), under && under.page === r.page && under.tid === r.tid && near(under.cells, c)];
+        for (const x of near1) { const q = !at && x && new RegExp('^\\s*' + val.source + '\\s*$').exec(text(x)); if (q) at = { c: x, a: q[0].lastIndexOf(q[1]), v: q[1] }; }
+      }
+      if (!at) continue;
+      if (key === 'my_abn') { // the company's own ABN, under "Bill to"
+        const heads = live.slice(Math.max(0, ri - 5), ri + 1).flatMap(q => q.cells.filter(x => (q !== r || x === c) && (x === c || near([x], c)) && (TO.test(text(x)) || FROM.test(text(x)))));
+        if (heads.length && TO.test(text(heads.at(-1)))) continue;
+      }
+      if (!out.some(o => o.key === key && o.id === at.c.id)) out.push({ key, label, my, id: at.c.id, a: at.a, v: at.v.trim() });
+    }
+  }));
+  return out;
+}
+function concerns(rows, map, me, co) {
+  const live = rows.filter(r => !map.del[r.id]), texts = live.flatMap(r => r.cells).map(c => map.edits[c.id] ?? c.text).concat((map.added || []).map(a => a.text)), all = texts.join('\n'), used = tokens(all), ok = map.ok || [];
+  const has = used.includes('my_abn') || (digits(me.abn) && texts.some(t => digits(t).includes(digits(me.abn))));
+  const pay = payPlaces(rows, map).filter(p => {
+    if (/_name$/.test(p.key) || ok.includes(p.key + ':' + digits(p.v))) return false;
+    if (p.key === 'my_abn') return !has && digits(p.v) !== digits(co?.abn);
+    return digits(p.v) !== digits(me[p.my]);
+  });
+  const low = all.toLowerCase(), name = (me.name || '').trim().toLowerCase();
+  const noName = !!name && !used.includes('my_name') && !name.split(/\s+/).filter(w => w.length > 1).every(w => low.includes(w)) && !ok.includes('name:' + name);
+  const noLine = !texts.some(isShift), hours = noLine ? [...new Set(texts.flatMap(t => [...t.matchAll(/(\bwithin\s+)?\b(\d+(?:\.\d+)?\s*(?:hours|hrs?)\b)/gi)].filter(m => !m[1]).map(m => m[2])))] : [];
+  return { pay, noName, noLine: noLine && (hours.length > 0 || !used.includes('total_hours')) && !ok.includes('lines'), hours, noTotal: !used.includes('total') && !ok.includes('total') };
+}
+// Swap the found details for the user's own. Two ABNs can be two people, so those stay for the user to choose.
+function useMine(rows, map, me, co) {
+  const bad = concerns(rows, map, me, co).pay, all = payPlaces(rows, map), abns = bad.filter(p => p.key === 'my_abn').length;
+  const list = [...bad.filter(p => p.key !== 'my_abn' || abns === 1), ...all.filter(p => /_name$/.test(p.key))].filter(p => me[p.my]);
+  const text = new Map(rows.flatMap(r => r.cells).map(c => [c.id, c.text]));
+  for (const p of list.sort((x, y) => y.a - x.a)) { const t = map.edits[p.id] ?? text.get(p.id); map.edits[p.id] = t.slice(0, p.a) + `{${p.key}}` + t.slice(p.a + p.v.length); }
+  return list.length;
+}
+const readable = rows => rows.flatMap(r => r.cells).map(c => c.text).join('').replace(/[^\p{L}\d]/gu, '').length >= 20;
+
 // "Invoice No: ______   Date: ______" on one line.
 const inline = text => {
   const n = (text.match(/_{3,}|\.{5,}/g) || []).length;
@@ -679,7 +733,7 @@ async function build(tpl, inv, shifts, c, me) {
     if (used.includes('company_email')) c = splitEmail(c);
     const v = invoiceValues(inv, shifts, c, me), names = { ...FIELDS.Company, ...FIELDS.Me };
     const r = await make({ ...tpl, map }, inv, shifts, c, me);
-    return { ...r, gaps: [...new Set(used)].filter(k => names[k] && !v[k]).map(k => names[k]), rest: [...new Set(leftovers(rows, map).map(q => q.text.trim()))], gst: used.includes('gst') };
+    return { ...r, gaps: [...new Set(used)].filter(k => names[k] && !v[k]).map(k => names[k]), rest: [...new Set(leftovers(rows, map).map(q => q.text.trim()))], gst: used.includes('gst'), check: concerns(rows, map, me, c) };
   }
   return { ...await make(null, inv, shifts, c, me), gaps: [['My name', me.name], ['My ABN', me.abn], ['Account no.', me.acc]].filter(q => !q[1]).map(q => q[0]), rest: [], gst: true };
 }
