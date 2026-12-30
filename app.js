@@ -43,7 +43,7 @@ const coName = i => by('companies', i.companyId)?.name || 'Deleted company';
 function card(i) {
   const l = invShifts(i), t = totals(l, i.gst), more = unbilled(i.companyId), late = i.due < today();
   return `<div class="card"><div class="top"><h3>${esc(coName(i))}</h3><span class="num big">${$$$(t.total)}</span></div>
-    <p class="soft">${esc(i.no)}, ${many(l.length, 'shift')}, ${longHrs(t.mins)}</p><p class="tag ${late ? 'late' : ''}">${late ? 'Late. It was due ' + dmy(i.due) : 'Should be paid by ' + dmy(i.due)}</p>
+    <p class="soft">${esc(i.no)}, ${many(l.length, 'shift')}, ${longHrs(t.mins)}</p><p class="tag ${late ? 'late' : ''}">${esc(late ? 'Late. It was due ' + dmy(i.due) : 'Should be paid by ' + dmy(i.due))}</p>
     <div class="btns two"><button class="go" data-a="open:pay:${i.id}">I got paid</button><button data-a="open:view:${i.id}">Open invoice</button></div>
     ${more.length ? `<button class="wide" data-a="addto:${i.id}">Add ${many(more.length, 'new shift')} to it</button>` : ''}<details><summary>Shifts and changes</summary>${l.map(s => `<button class="row" data-a="open:shift:${s.id}">${line(s)}</button>`).join('')}<div class="btns two"><button data-a="open:editinv:${i.id}">Edit invoice</button><button class="del" data-a="delinv:${i.id}" data-sure="Delete? Tap again">Delete invoice</button></div></details></div>`;
 }
@@ -146,10 +146,24 @@ async function backup() {
   await ACT.dl('json');
 }
 let restoring = null;
+// Every record in a backup must look like one this app saves. A broken or changed file could stop the app from opening, or run code in it.
+const isObj = x => !!x && typeof x === 'object' && !Array.isArray(x), isNum = x => x == null || typeof x === 'boolean' || (typeof x === 'number' || typeof x === 'string') && Number.isFinite(Number(x)), isText = x => x == null || typeof x === 'string';
+const isId = x => typeof x === 'string' && /^[\w-]+$/.test(x), isDay = x => typeof x === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x), isTime = x => typeof x === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(x);
+const all = (o, f) => o == null || isObj(o) && Object.values(o).every(f), texts = (d, ...l) => l.every(k => isText(d[k])), nums = (d, ...l) => l.every(k => isNum(d[k]));
+const GOOD = {
+  companies: d => typeof d.name === 'string' && !!d.name.trim() && Number(d.rate) > 0 && nums(d, 'rate', 'sat', 'sun', 'terms', 'at') && texts(d, 'first', 'address', 'email', 'contact', 'abn', 'position') && (!d.tpl || isId(d.tpl)),
+  shifts: d => isId(d.companyId) && isDay(d.date) && isTime(d.start) && isTime(d.end) && Number(d.rate) > 0 && nums(d, 'rate', 'brk') && isText(d.note),
+  invoices: d => isId(d.companyId) && typeof d.no === 'string' && isDay(d.date) && isDay(d.due) && (!d.paidDate || isDay(d.paidDate)) && Array.isArray(d.shiftIds) && d.shiftIds.every(isId) && nums(d, 'at'),
+  settings: d => Object.values(d).every(isText),
+  tplfiles: d => typeof d.d === 'string',
+  templates: d => typeof d.name === 'string' && ['docx', 'xlsx', 'pdf'].includes(d.kind) && Number.isInteger(d.n) && d.n > 0 && d.n < 1000 && isObj(d.map) && isObj(d.map.edits) && all(d.map.edits, isText) && isObj(d.map.del) && isObj(d.map.opt) && all(d.map.opt, o => all(o, isNum)) && nums(d.map, 'rowH', 'maxRows', 'v') && (d.map.ok == null || Array.isArray(d.map.ok) && d.map.ok.every(isText))
+    && Array.isArray(d.map.added) && d.map.added.every(a => isObj(a) && isId(a.id) && typeof a.text === 'string' && nums(a, 'page', 'x', 'y', 'w', 'size')),
+};
 async function readBackup(f) {
   if (!f) return;
   let b; try { b = JSON.parse(await f.text()); } catch { /* not a backup */ }
   if (b?.app !== 'shift-invoices' || !b.docs || !Object.entries(b.docs).every(([p, d]) => PLACE.test(p) && d && typeof d === 'object')) throw new Error('This is not a backup from this app. Choose the file named Shift invoices backup.');
+  if (!Object.entries(b.docs).every(([p, d]) => isObj(d) && GOOD[p.split('/')[0]](d))) throw new Error('This backup is damaged or was changed, so nothing was brought back. Try an older backup.');
   restoring = b; await open('restore');
 }
 const VIEWS = {
@@ -249,7 +263,7 @@ function coPage(id) {
       : `<p>Does this company have its own invoice? Add it and the app fills it in for you.</p>${upBtn(id, 'Add their invoice file', 'Word, Excel or PDF')}<button class="wide" data-a="open:sample:${id}">No file? See the simple invoice</button>`}
     ${other.length ? `<label>Or choose a file you already added<select id="co-tpl"><option value="">${t ? 'Keep this one' : 'Simple invoice'}</option>${other.map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('')}${t ? '<option value="none">Simple invoice</option>' : ''}</select></label>` : t ? `<button class="wide" data-a="plain:${id}" data-sure="Stop using this file? Tap again">Use the simple invoice instead</button>` : ''}
     <h2>Company details</h2><div class="card list"><button class="row" data-a="open:company:${id}"><span class="grow"><b>${$$$(Math.round(c.rate * 100))} an hour</b><br><span class="soft">${[c.sat && `Saturday ${$$$(Math.round(c.sat * 100))}`, c.sun && `Sunday ${$$$(Math.round(c.sun * 100))}`, `${Number(c.terms) || 0} days to pay`, c.address ? '' : 'no address yet'].filter(Boolean).join(', ')}</span></span>${ICON.next}</button></div>
-    <h2>Invoices</h2>${inv.length ? `<div class="card list">${inv.map(i => `<button class="row" data-a="open:view:${i.id}"><span class="grow"><b>${esc(i.no)}</b><br><span class="soft">${i.status === 'paid' ? 'Paid on ' + dmy(i.paidDate) : i.due < today() ? 'Late, was due ' + dmy(i.due) : 'Waiting, due ' + dmy(i.due)}</span></span><span class="num">${$$$(sumOf([i]))}</span>${ICON.next}</button>`).join('')}</div>` : '<p>No invoices yet.</p>'}`;
+    <h2>Invoices</h2>${inv.length ? `<div class="card list">${inv.map(i => `<button class="row" data-a="open:view:${i.id}"><span class="grow"><b>${esc(i.no)}</b><br><span class="soft">${esc(i.status === 'paid' ? 'Paid on ' + dmy(i.paidDate) : i.due < today() ? 'Late, was due ' + dmy(i.due) : 'Waiting, due ' + dmy(i.due))}</span></span><span class="num">${$$$(sumOf([i]))}</span>${ICON.next}</button>`).join('')}</div>` : '<p>No invoices yet.</p>'}`;
   if (!dlg.open) dlg.showModal();
 }
 async function samplePage(id) {
@@ -379,7 +393,7 @@ function drawEd() {
   const has = tokens(Object.entries(map.edits).filter(([id]) => !gone.has(id)).map(e => e[1]).concat(map.added.map(a => a.text)).join(' '));
   const on = Object.entries(FIELDS.Me).filter(([k]) => has.includes(k)).map(e => e[1]);
   $('#has').textContent = on.length ? 'Already on it: ' + on.join(', ') + '.' : 'Choose what to add, then tap the place below.';
-  const rest = leftovers(p.rows, map), warn = new Set([...rest.map(c => c.id), ...drawCheck().pay.map(q => q.id)]);
+  const rest = leftovers(p.rows, map), warn = new Set([...rest.map(c => c.id), ...(k => [...k.pay, ...k.who])(drawCheck()).map(q => q.id)]);
   $('#left').textContent = rest.length ? `Still sample text: ${[...new Set(rest.map(c => c.text.trim()))].join(', ')}. Tap ${rest.length === 1 ? 'it' : 'each one'} above to change or remove it.` : '';
   $('#left2').textContent = rest.length ? `Some words from your old invoice are still here: ${[...new Set(rest.map(c => c.text.trim()))].join(', ')}. Tap Fix something to change them.` : '';
   $('#placing').hidden = !draft.place;
@@ -401,8 +415,8 @@ function drawEd() {
 const listed = pay => [...new Set(pay.map(p => `${p.label} ${p.v}`))].join(', ');
 const OLD_WORK = k => [k.noLine ? `The app did not find the lines for your shifts${k.hours.length ? `, so “${k.hours.join('”, “')}” will stay the same on every invoice` : ''}.` : '', k.noTotal ? 'The app did not find the total, so an old amount may stay on every invoice.' : ''].filter(Boolean).join(' ');
 function drawCheck() {
-  const k = concerns(draft.p.rows, draft.map, readMe(), by('companies', $('#t-co').value)), work = OLD_WORK(k);
-  const html = (k.pay.length || k.noName ? `<div class="alert"><b>Is this your invoice?</b>${k.pay.length ? `<p>These are in the file, but not in My details: <b>${esc(listed(k.pay))}</b>. If they belong to someone else, that person could get your money.</p>` : ''}${k.noName ? `<p>Your name, ${esc(readMe().name)}, is not on it. If you see another name, tap Fix something, tap that name and choose My name. Check the address and phone too.</p>` : ''}<div class="btns">${k.pay.length ? '<button data-a="usemine">Use my details</button>' : ''}<button data-a="okcheck:pay">${k.pay.length ? 'They are mine' : 'It is right'}</button></div></div>` : '')
+  const k = concerns(draft.p.rows, draft.map, readMe(), by('companies', $('#t-co').value)), work = OLD_WORK(k), all = [...k.pay, ...k.who];
+  const html = (all.length || k.noName ? `<div class="alert"><b>Is this your invoice?</b>${all.length ? `<p>These are in the file, but not in My details: <b>${esc(listed(all))}</b>. ${k.pay.length ? 'If they belong to someone else, that person could get your money.' : 'If they belong to someone else, tap Use my details.'}</p>` : ''}${k.noName ? `<p>Your name, ${esc(readMe().name)}, is not on it. If you see another name, tap Fix something, tap that name and choose My name. Check the address and phone too.</p>` : ''}<div class="btns">${all.length ? '<button data-a="usemine">Use my details</button>' : ''}<button data-a="okcheck:pay">${all.length ? 'They are mine' : 'It is right'}</button></div></div>` : '')
     + (work ? `<div class="alert"><b>Old hours or money can stay</b><p>${esc(work)} Tap Fix something, tap the old number and choose ${[k.noLine && 'Total hours', k.noTotal && 'Total'].filter(Boolean).join(' or ')}.</p><div class="btns"><button data-a="okcheck:work">It is right</button></div></div>` : '');
   if ($('#check').innerHTML !== html) $('#check').innerHTML = html;
   const go = $('[data-a=savetpl]'); if (html) go.dataset.sure = 'Not checked. Save anyway?'; else delete go.dataset.sure;
@@ -453,7 +467,8 @@ async function viewInvoice(id) {
   if (r.gaps.length) $('#acts').insertAdjacentHTML('beforeend', `<p><b>Empty on this invoice:</b> ${r.gaps.map(esc).join(', ')}. Add ${r.gaps.length === 1 ? 'it' : 'them'} under Companies or My details.</p>`);
   if (r.rest.length) $('#acts').insertAdjacentHTML('beforeend', `<p><b>Still sample text:</b> ${r.rest.map(esc).join(', ')}. Open the company, tap See or fix it, then tap those words.</p>`);
   if (work) $('#acts').insertAdjacentHTML('afterbegin', `<div class="alert"><b>Check the hours and total</b><p>${esc(work)} Open the company and tap See or fix it.</p></div>`);
-  if (bad && (bad.pay.length || bad.noName)) $('#acts').insertAdjacentHTML('afterbegin', `<div class="alert"><b>Check who gets paid</b><p>${bad.pay.length ? `${esc(listed(bad.pay))} ${bad.pay.length === 1 ? 'is' : 'are'} on this invoice, but not in My details. ` : ''}${bad.noName ? `Your name, ${esc(D.me.name)}, is not on it. ` : ''}Do not send it until you check. Open the company and tap See or fix it.</p></div>`);
+  const wrong = bad ? [...bad.pay, ...bad.who] : [];
+  if (bad && (wrong.length || bad.noName)) $('#acts').insertAdjacentHTML('afterbegin', `<div class="alert"><b>Check who gets paid</b><p>${wrong.length ? `${esc(listed(wrong))} ${wrong.length === 1 ? 'is' : 'are'} on this invoice, but not in My details. ` : ''}${bad.noName ? `Your name, ${esc(D.me.name)}, is not on it. ` : ''}Do not send it until you check. Open the company and tap See or fix it.</p></div>`);
   show($('#prev'), r.pages);
 }
 
@@ -501,14 +516,14 @@ const ACT = {
   delrow() { const { r } = findCell(draft.cell); storeCell(); draft.map.del[r.id] ? delete draft.map.del[r.id] : draft.map.del[r.id] = 1; draft.cell = null; cellDlg.close(); drawEd(); },
   rmadd() { draft.map.added = draft.map.added.filter(a => a.id !== draft.cell); draft.cell = null; cellDlg.close(); drawEd(); },
   usemine() {
-    const me = readMe(), co = by('companies', $('#t-co').value), miss = concerns(draft.p.rows, draft.map, me, co).pay.filter(p => !me[p.my]);
+    const me = readMe(), co = by('companies', $('#t-co').value), miss = (k => [...k.pay, ...k.who])(concerns(draft.p.rows, draft.map, me, co)).filter(p => !me[p.my]);
     const n = useMine(draft.p.rows, draft.map, me, co); drawEd(); if (!draft.fix && n) ACT.trytpl().catch(oops);
     if (miss.length) { $('#mine').open = true; $('#me-' + miss[0].my).focus(); return toast(`Type your ${miss[0].label} in My details, then tap Use my details again.`); }
     toast(n ? 'Your details are on it now. Check the invoice.' : 'Tap Fix something to change them.');
   },
   okcheck(what) {
     const me = readMe(), k = concerns(draft.p.rows, draft.map, me, by('companies', $('#t-co').value));
-    draft.map.ok = [...new Set([...(draft.map.ok || []), ...(what === 'pay' ? [...k.pay.map(p => p.key + ':' + digits(p.v)), ...(k.noName ? ['name:' + me.name.trim().toLowerCase()] : [])] : [k.noLine && 'lines', k.noTotal && 'total'].filter(Boolean))])];
+    draft.map.ok = [...new Set([...(draft.map.ok || []), ...(what === 'pay' ? [...k.pay.map(p => p.key + ':' + digits(p.v)), ...k.who.map(p => p.key + ':' + words(p.v).join(' ')), ...(k.noName ? ['name:' + me.name.trim().toLowerCase()] : [])] : [k.noLine && 'lines', k.noTotal && 'total'].filter(Boolean))])];
     drawCheck(); drawEd();
   },
   again() { readTpl(); draft.map = autoMap(draft.p.rows, draft.t.kind, draft.ruled); if ($('#t-rowH')) { $('#t-rowH').value = draft.map.rowH || 18; $('#t-maxRows').value = draft.map.maxRows || 5; } drawEd(); toast('Done. Check the coloured parts.'); },
@@ -601,7 +616,7 @@ async function start(kept) {
   const slow = setTimeout(() => { $('#load').hidden = false; $('#load').textContent = 'Still trying to reach your data. Check your internet.'; }, 10000), got = new Set(), cols = ['companies', 'templates', 'shifts', 'invoices', 'settings'];
   for (const k of cols) db.collection(k).onSnapshot(q => {
     const l = q.docs.map(d => ({ ...d.data(), id: d.id }));
-    if (k === 'settings') { D.me = l.find(x => x.id === 'me') || {}; } else D[k] = k === 'companies' ? l.sort((a, b) => a.name.localeCompare(b.name)) : l;
+    if (k === 'settings') { D.me = l.find(x => x.id === 'me') || {}; } else D[k] = k === 'companies' ? l.map(c => ({ ...c, name: String(c.name || 'No name') })).sort((a, b) => a.name.localeCompare(b.name)) : l;
     if (!q.metadata.fromCache) got.add(k);
     if (!ready && got.size === cols.length) {
       clearTimeout(slow); $('#load').hidden = true; ready = true; seg = kept.seg || seg; ret = kept.ret || null; render(); tab(); back(kept.main); calc(); marks('m'); if (kept.add) addDlg.showModal(); window.account?.ready();

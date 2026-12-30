@@ -299,7 +299,8 @@ function fitCells(x, touched) {
     const h = al?.getAttribute('horizontal') || (numeric ? 'right' : 'left'), room = Math.max(12, own - 8 + (m || wrap || numeric ? 0 : /^center/.test(h) ? 2 * Math.min(run(1), run(-1)) : h === 'right' ? run(-1) : run(1)));
     const need = Math.max(...text.split('\n').map(wide));
     if (!wrap && need <= room) continue;
-    if (!wrap && (numeric || need <= room * 1.3)) { c.setAttribute('s', style(c.getAttribute('s') || '0', 'shrinkToFit')); continue; }
+    // Excel shrinks to the cell itself, not to the empty cells beside it, so only a small step is allowed.
+    if (!wrap && (numeric || need <= (own - 8) * 1.3)) { c.setAttribute('s', style(c.getAttribute('s') || '0', 'shrinkToFit')); continue; }
     if (!wrap) c.setAttribute('s', style(c.getAttribute('s') || '0', 'wrapText'));
     const box = own - 8; let lines = 0;
     for (const part of text.split('\n')) {

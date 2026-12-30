@@ -210,6 +210,57 @@ function payPlaces(rows, map) {
   }));
   return out;
 }
+// The name, address, phone and email of whoever sent the old invoice, when that was not this person.
+// Only looked for when the file's own ABN or account name is someone else's, so a person's own invoice gives no false alarm.
+const PHONE = /(?:\+?61[\s-]?|\(?0)\d(?:[\s()-]*\d){7,8}(?!\d)/, STATE = '(?:NSW|VIC|QLD|SA|WA|TAS|ACT|NT)';
+const STREET = new RegExp('(?:(?:unit|shop|level|suite|lot|p\\.?\\s?o\\.?\\s*box)\\s*)?\\d+[A-Za-z]?(?:\\s*[/,-]\\s*\\d+[A-Za-z]?)*\\s+[A-Za-z][^\\n]*?(?:\\b(?:st|street|rd|road|ave|avenue|dr|drive|ln|lane|ct|court|cres|crescent|pl|place|pde|parade|hwy|highway|way|tce|terrace|cl|close|blvd|boulevard|cct|circuit|gr|grove)\\b|\\b' + STATE + '\\s+\\d{4})[^\\n]*|p\\.?\\s?o\\.?\\s*box\\s*\\d+[^\\n]*', 'i');
+const SUBURB = new RegExp("[A-Za-z][A-Za-z .'-]*,?\\s+" + STATE + ',?\\s+\\d{4}\\b', 'i');
+const words = t => String(t || '').toLowerCase().match(/[\p{L}\d]+/gu) || [], numbers = t => (String(t || '').match(/\d+/g) || []).join();
+// "N Perera" and "Nimal Perera" are one person; "Kasun Perera" is not.
+const samePerson = (a, b) => { const x = words(a), y = words(b); return !!x.length && !!y.length && (x.join(' ') === y.join(' ') || x.at(-1) === y.at(-1) && x[0][0] === y[0][0] && (x[0].length === 1 || y[0].length === 1 || x[0] === y[0])); };
+function strangers(rows, map, me, co) {
+  const live = rows.filter(r => !map.del[r.id]), was = payPlaces(rows, { ...map, edits: {} }), text = c => map.edits[c.id] ?? c.text, out = [];
+  const abns = was.filter(p => p.key === 'my_abn' && digits(p.v) !== digits(co?.abn)), acc = was.find(p => p.key === 'my_name')?.v;
+  const badName = me.name && acc && !samePerson(acc, me.name) ? acc : '', badAbn = digits(me.abn) && abns.length === 1 && digits(abns[0].v) !== digits(me.abn);
+  if (!badName && !badAbn) return out;
+  const add = (key, label, my, c, a, v, blank) => { if (!out.some(o => o.id === c.id && a < o.a + o.v.length && o.a < a + v.length)) out.push({ key, label, my, id: c.id, a, v, blank }); };
+  const cells = live.flatMap(r => r.cells);
+  if (badName) for (const c of cells) for (const m of text(c).matchAll(new RegExp('(?<![\\p{L}\\d])' + badName.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+') + '(?![\\p{L}\\d])', 'giu'))) add('my_name', 'Name', 'name', c, m.index, m[0]);
+  // The lines around their ABN or name, up to the invoice number, the table or the company's own part.
+  const theirs = v => [co?.address, co?.phone].some(x => x && numbers(x) && numbers(x) === numbers(v)) || (co?.email && v.toLowerCase() === co.email.toLowerCase());
+  const start = badAbn ? abns[0].id : out.find(o => { const r = live.find(r => r.cells.some(c => c.id === o.id)); return r && !r.cells.some(c => /\b(?:account|acct|acc|payee)\b/i.test(c.text)); })?.id, at = live.findIndex(r => r.cells.some(c => c.id === start));
+  if (at < 0) return out;
+  const home = live[at], anchors = [home.cells.find(c => c.id === start), home.cells.find(c => /\babn\b/i.test(c.text))].filter(Boolean), found = {};
+  const look = (r, up) => {
+    if (r.page !== home.page || r.tid !== home.tid) return false;
+    const list = r.cells.filter(c => anchors.some(h => c === h || near([c], h)));
+    if (list.some(c => TO.test(c.text)) || list.some(c => tokens(text(c)).some(k => !Object.values(MY).includes(k)))) return false;
+    for (const c of list) {
+      let from = 0;
+      for (const l of text(c).split('\n')) {
+        const put = (key, label, my, m, blank) => add(key, label, my, c, from + m.index, m[0].trimEnd(), blank);
+        const mail = EMAIL.exec(l), tel = PHONE.exec(l), road = STREET.exec(l), town = SUBURB.exec(l), bare = l.replace(/^\s*(?:(?:full|your|my|contractor)\s+)*name\s*:\s*/i, '');
+        if (mail && !theirs(mail[0]) && mail[0].toLowerCase() !== (me.email || '').toLowerCase()) put('my_email', 'Email', 'email', mail);
+        if (tel && !/\b(?:abn|bsb|account|acc)\b/i.test(l) && !theirs(tel[0]) && digits(tel[0]).slice(-9) !== digits(me.phone).slice(-9)) put('my_phone', 'Phone', 'phone', tel);
+        const place = !mail && !tel && !/\b(?:abn|bsb|account)\b/i.test(l) && (road || town);
+        if (place && !theirs(place[0]) && !(numbers(place[0]) && ('|' + numbers(me.address).replace(/,/g, '|') + '|').includes('|' + numbers(place[0]).replace(/,/g, '|') + '|'))) put('my_address', 'Address', 'address', place, !!found.address || (found.address = true, false));
+        // A business name above their ABN.
+        if (up && badAbn && !found.name && !out.some(o => o.key === 'my_name' && o.id === c.id) && /^[\p{L}][\p{L}'’.& -]{3,50}$/u.test(bare.trim()) && words(bare).length > 1 && !/\b(?:invoice|tax|statement|bill|date|from|bank|details|payment|receipt)\b/i.test(bare) && !samePerson(bare, me.name) && words(bare).join(' ') !== words(co?.name).join(' ')) { found.name = true; const i = l.indexOf(bare.trim()); put('my_name', 'Name', 'name', { index: i, 0: bare.trim() }); }
+        from += l.length + 1;
+      }
+    }
+    return true;
+  };
+  look(home, true);
+  let first = at; while (first > 0 && at - first < 5 && live[first - 1].page === home.page) first--;
+  const ups = []; for (let i = at - 1; i >= first; i--) ups.push(live[i]);
+  for (const r of ups) if (!look(r, true)) break;
+  for (const r of live.slice(at + 1, at + 7)) if (!look(r, false)) break;
+  // Of a street line and a suburb line, the upper one gets the address and the other goes away.
+  const order = new Map(cells.map((c, i) => [c.id, i])), roads = out.filter(o => o.key === 'my_address').sort((x, y) => order.get(x.id) - order.get(y.id) || x.a - y.a);
+  roads.forEach((o, i) => { o.blank = i > 0; });
+  return out;
+}
 function concerns(rows, map, me, co) {
   const live = rows.filter(r => !map.del[r.id]), texts = live.flatMap(r => r.cells).map(c => map.edits[c.id] ?? c.text).concat((map.added || []).map(a => a.text)), all = texts.join('\n'), used = tokens(all), ok = map.ok || [];
   const has = used.includes('my_abn') || (digits(me.abn) && texts.some(t => digits(t).includes(digits(me.abn))));
@@ -221,7 +272,8 @@ function concerns(rows, map, me, co) {
   const low = all.toLowerCase(), name = (me.name || '').trim().toLowerCase();
   const noName = !!name && !used.includes('my_name') && !name.split(/\s+/).filter(w => w.length > 1).every(w => low.includes(w)) && !ok.includes('name:' + name);
   const noLine = !texts.some(isShift), hours = noLine ? [...new Set(texts.flatMap(t => [...t.matchAll(/(\bwithin\s+)?\b(\d+(?:\.\d+)?\s*(?:hours|hrs?)\b)/gi)].filter(m => !m[1]).map(m => m[2])))] : [];
-  return { pay, noName, noLine: noLine && (hours.length > 0 || !used.includes('total_hours')) && !ok.includes('lines'), hours, noTotal: !used.includes('total') && !ok.includes('total') };
+  const who = strangers(rows, map, me, co).filter(p => !ok.includes(p.key + ':' + words(p.v).join(' ')));
+  return { pay, who, noName, noLine: noLine && (hours.length > 0 || !used.includes('total_hours')) && !ok.includes('lines'), hours, noTotal: !used.includes('total') && !ok.includes('total') };
 }
 // Swap the found details for the user's own. Two ABNs can be two people, so those stay for the user to choose.
 function useMine(rows, map, me, co) {
@@ -229,7 +281,9 @@ function useMine(rows, map, me, co) {
   const list = [...bad.filter(p => p.key !== 'my_abn' || abns === 1), ...all.filter(p => /_name$/.test(p.key))].filter(p => me[p.my]);
   const text = new Map(rows.flatMap(r => r.cells).map(c => [c.id, c.text]));
   for (const p of list.sort((x, y) => y.a - x.a)) { const t = map.edits[p.id] ?? text.get(p.id); map.edits[p.id] = t.slice(0, p.a) + `{${p.key}}` + t.slice(p.a + p.v.length); }
-  return list.length;
+  const rest = concerns(rows, map, me, co).who.filter(p => me[p.my]);
+  for (const p of rest.sort((x, y) => y.a - x.a)) { const t = map.edits[p.id] ?? text.get(p.id); map.edits[p.id] = t.slice(0, p.a) + (p.blank ? '' : `{${p.key}}`) + t.slice(p.a + p.v.length); }
+  return list.length + rest.length;
 }
 const readable = rows => rows.flatMap(r => r.cells).map(c => c.text).join('').replace(/[^\p{L}\d]/gu, '').length >= 20;
 
@@ -490,13 +544,14 @@ async function fillDocx(bytes, map, inv, shifts, c, me) {
   return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
 }
 // Draw a Word file as page pictures, for the preview and the PDF copy.
+// Web pages inside a Word file (altChunk) stay out: their scripts would run in this app and could read the saved data.
 async function docxPages(bytes) {
   await need('docx');
   const box = document.createElement('div');
   box.style.cssText = 'position:absolute;left:-10000px;top:0;width:1000px;background:#fff;color:#000;color-scheme:light;font:11pt/1.2 Calibri,Carlito,Arial,sans-serif';
   document.body.append(box);
   try {
-    await docx.renderAsync(new Blob([bytes]), box, box, { inWrapper: false, useBase64URL: true });
+    await docx.renderAsync(new Blob([bytes]), box, box, { inWrapper: false, useBase64URL: true, renderAltChunks: false });
     await document.fonts.ready;
     const out = [];
     for (const s of box.querySelectorAll('section.docx')) {
@@ -708,7 +763,7 @@ async function paidPdf(title, list, me) {
   for (const i of list) {
     const t = totals(i.shifts, i.gst); sum += t.total; all += t.mins;
     room(70); T(i.name, 48, { b: 1, z: 13, max: 380 }); T(sym(me) + money(t.total), 547, { b: 1, z: 13, r: 1 }); y -= 15;
-    T(`${i.no}, paid ${dmy(i.paid)}${i.gst ? ', includes GST ' + sym(me) + money(t.gst) : ''}`, 48); rule(); y -= 22;
+    T(`${i.no}, paid ${dmy(i.paid)}${i.gst ? ', includes GST ' + sym(me) + money(t.tax) : ''}`, 48); rule(); y -= 22;
     for (const s of i.shifts) {
       room(16); const q = shiftValues(s);
       T(`${q.day} ${q.date}`, 48); T(`${q.start} - ${q.end}`, 140); T(q.note, 262, { max: 130 }); T(q.hours, 440, { r: 1 }); T(sym(me) + q.amount, 547, { r: 1 }); y -= 16;
